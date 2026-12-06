@@ -12,7 +12,11 @@ import io.github.joanrra2.pocketwake.core.BoardResult
 import io.github.joanrra2.pocketwake.core.HostBook
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.Profile
-import io.github.joanrra2.pocketwake.core.RustDesk
+import io.github.joanrra2.pocketwake.core.AgentCommand
+import io.github.joanrra2.pocketwake.core.AgentInfo
+import io.github.joanrra2.pocketwake.core.AgentTopics
+import io.github.joanrra2.pocketwake.core.RemoteAccess
+import io.github.joanrra2.pocketwake.core.RemoteService
 import io.github.joanrra2.pocketwake.core.Topics
 import io.github.joanrra2.pocketwake.core.WakeStatus
 import io.github.joanrra2.pocketwake.data.SettingsRepository
@@ -56,8 +60,10 @@ data class UiState(
     val stats: BoardStats? = null,
     /** A PC to wake as soon as the broker connects (from a shortcut or another app). */
     val queuedWake: String? = null,
-    /** RustDesk ID per PC name, saved on this phone only. */
-    val rustDeskIds: Map<String, String> = emptyMap(),
+    /** Remote-desktop access per PC name, saved on this phone only. */
+    val remote: Map<String, RemoteAccess> = emptyMap(),
+    /** What each PC's agent last said, by PC name (only PCs running the agent). */
+    val agents: Map<String, AgentInfo> = emptyMap(),
 )
 
 /**
@@ -86,7 +92,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
             passwordLost = repo.passwordLost(),
             savedWithoutTls = repo.savedWithoutTls(),
             book = book,
-            rustDeskIds = repo.loadRustDeskIds(),
+            remote = repo.loadRemote(),
         )
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
     }
@@ -176,6 +182,20 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
                 _ui.update { it.copy(stats = stats, lastMessageAt = now) }
                 return
             }
+        }
+        AgentTopics.nameFromAgentTopic(prefix, m.topic)?.let { name ->
+            val presence = AgentTopics.parsePresence(m.payload)
+            _ui.update { s ->
+                val agents = if (presence == null) s.agents - name
+                else s.agents + (name to (s.agents[name] ?: AgentInfo()).copy(presence = presence))
+                s.copy(agents = agents, lastMessageAt = now)
+            }
+            return
+        }
+        AgentTopics.nameFromRemoteTopic(prefix, m.topic)?.let { name ->
+            val service = AgentTopics.parseRemote(m.payload)
+            _ui.update { s -> s.copy(agents = s.agents + (name to (s.agents[name] ?: AgentInfo()).copy(remote = service)), lastMessageAt = now) }
+            return
         }
         Topics.hostFromResultTopic(prefix, m.topic)?.let { name ->
             val result = BoardResult.parse(m.payload)
@@ -362,13 +382,46 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
         }
     }
 
-    /** Saves (or, when blank, removes) the RustDesk ID for [name]. False if it isn't valid. */
-    fun setRustDeskId(name: String, input: String): Boolean {
-        val id = if (input.isBlank()) null else RustDesk.normalize(input) ?: return false
-        _ui.update { it.copy(rustDeskIds = if (id == null) it.rustDeskIds - name else it.rustDeskIds + (name to id)) }
-        val map = _ui.value.rustDeskIds
-        viewModelScope.launch(Dispatchers.IO) { repo.saveRustDeskIds(map) }
-        return true
+    /** Saves (null: removes) how to open a remote session to [name]. */
+    fun setRemote(name: String, access: RemoteAccess?) {
+        _ui.update { it.copy(remote = if (access == null) it.remote - name else it.remote + (name to access)) }
+        val map = _ui.value.remote
+        viewModelScope.launch(Dispatchers.IO) { repo.saveRemote(map) }
+    }
+
+    // --- PC agent ---------------------------------------------------------------------
+
+    /** Sends [cmd] to [name]'s agent. Returns the message to show. */
+    suspend fun sendToAgent(name: String, cmd: AgentCommand): String {
+        val s = session ?: return "Not connected to the broker"
+        return try {
+            withContext(Dispatchers.IO) { s.publish(AgentTopics.setTopic(_ui.value.profile.prefix, name), cmd.payload) }
+            when (cmd) {
+                AgentCommand.SLEEP -> "Asked $name to sleep"
+                AgentCommand.SHUTDOWN -> "Asked $name to shut down"
+                AgentCommand.REMOTE_ON -> "Starting remote desktop on $name"
+                AgentCommand.REMOTE_OFF -> "Stopping remote desktop on $name"
+            }
+        } catch (t: Throwable) {
+            if (t is IllegalStateException) t.message ?: "Not connected" else "The broker didn't accept the request"
+        }
+    }
+
+    /**
+     * Before opening a remote session: when [name]'s agent keeps the remote-desktop service
+     * off until asked ("on demand"), asks for it and waits until it runs. Returns null when
+     * the session can be opened, or the message to show.
+     */
+    suspend fun prepareRemote(name: String): String? {
+        if (_ui.value.agents[name]?.needsRemoteOn != true) return null
+        val s = session ?: return "Not connected to the broker"
+        try {
+            withContext(Dispatchers.IO) { s.publish(AgentTopics.setTopic(_ui.value.profile.prefix, name), AgentCommand.REMOTE_ON.payload) }
+        } catch (t: Throwable) {
+            return if (t is IllegalStateException) t.message ?: "Not connected" else "The broker didn't accept the request"
+        }
+        val running = withTimeoutOrNull(REMOTE_ON_WAIT_MS) { ui.first { it.agents[name]?.remote == RemoteService.RUNNING } }
+        return if (running != null) null else "$name didn't start its remote-desktop service. Check the agent's log on the PC."
     }
 
     private fun saveManual() {
@@ -391,6 +444,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
                 savedWithoutTls = false,
                 book = if (brokerChanged) it.book.forgetDiscovered() else it.book,
                 board = if (brokerChanged) BoardState() else it.board,
+                agents = if (brokerChanged) emptyMap() else it.agents,
                 blocking = if (brokerChanged) Blocking() else it.blocking,
                 stats = if (brokerChanged) null else it.stats,
                 testReport = null,
@@ -414,6 +468,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
         const val QUEUE_TIMEOUT_MS = 30_000L
         const val STATES_WAIT_MS = 2_500L
         const val FORGET_CONFIRM_MS = 5_000L
+        const val REMOTE_ON_WAIT_MS = 40_000L
         const val SWEEP_AFTER_CONNECT_MS = 5_000L
     }
 }

@@ -102,8 +102,9 @@ export const loadManual = () => (Array.isArray(readAll().manual) ? readAll().man
 export const saveManual = (names) => patch({ manual: names });
 export const loadLastWakes = () => readAll().lastWakes || {};
 export const saveLastWakes = (map) => patch({ lastWakes: map });
-export const loadRustDeskIds = () => readAll().rustdesk || {};
-export const saveRustDeskIds = (map) => patch({ rustdesk: map });
+/** PC name → { id, app, link }; RustDesk-only IDs from older versions ("rustdesk") still load. */
+export const loadRemote = () => readAll().remote || readAll().rustdesk || {};
+export const saveRemote = (map) => patch({ remote: map, rustdesk: undefined });
 
 /** Stable random MQTT client id for this browser, e.g. "pocketwake-web-3f9a1c2e". */
 export function clientId() {

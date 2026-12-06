@@ -70,8 +70,14 @@ Still open **(firmware)**:
 
 - Per-PC details: last time seen online, IP and MAC address, last wake result as seen by
   the board.
-- **Shutdown or sleep** of a PC, via a small companion agent on the PC that listens to an
-  MQTT topic.
+
+## PC agent
+
+- ~~**Shutdown or sleep** of a PC~~ and ~~**remote desktop on demand**~~: the
+  [agent](agent/README.md) (Windows and Linux) listens on `<prefix>/pc/<name>/set`, with
+  RustDesk by default and other apps by service name. Next: signed release builds of the
+  agent, a tray icon showing that a session is open, and confirming RustDesk's session
+  detection on Linux.
 
 ## Integrations
 

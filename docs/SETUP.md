@@ -36,6 +36,8 @@ The checklist, in order:
 5. [Install and set up the app](#5-install-and-set-up-the-app): [Android](#5a-android-app) or
    [iPhone / any browser](#5b-iphone-ipad-or-any-browser-web-app)
 6. [Wake it](#6-wake-it)
+7. *Optional:* [the PC agent](#7-optional-the-pc-agent): sleep and shut down from the phone,
+   and the remote desktop only on when you use it
 
 ---
 
@@ -122,6 +124,9 @@ so they may differ slightly.
    | `pocket-phone` | Subscribe | `sinkhole/wol/+/result` *(optional, wake results and Cancel; board firmware 0.6+)* |
    | `pocket-phone` | Publish | `sinkhole/wol/+/state` *(optional, Forget)* |
    | `pocket-phone` | Publish | `sinkhole/wol/+/result` *(optional, Forget)* |
+   | `pocket-phone` | Subscribe | `sinkhole/pc/+/agent` *(optional, [PC agent](#7-optional-the-pc-agent))* |
+   | `pocket-phone` | Subscribe | `sinkhole/pc/+/remote` *(optional, PC agent)* |
+   | `pocket-phone` | Publish | `sinkhole/pc/+/set` *(optional, PC agent: sleep, shut down, start the remote desktop)* |
 
    Leave out the three ad-blocking rules if the phone should only wake PCs: the app then
    hides the ad-blocking card. Without the `result` rule the app waits the default
@@ -249,11 +254,85 @@ Other results:
 
 Then connect to the PC with Remote Desktop, RustDesk, AnyDesk, Parsec…
 
-**RustDesk from the same card**: on the PC's card, *⋮ → Add RustDesk ID…* and type the ID
-RustDesk shows on that PC. The card gets an **Open in RustDesk** button (highlighted once
-the PC is online) that opens a session straight away. To make "Online" mean "RustDesk is
-ready", turn on *Settings → Security → Enable direct IP access* in RustDesk on the PC and
-set the PC's **Port to check** on the board to `21118` (step 4).
+**Remote desktop from the same card**: on the PC's card, *⋮ → Add remote desktop…*.
+RustDesk is the default: type the ID RustDesk shows on that PC. The card gets an
+**Open in RustDesk** button (highlighted once the PC is online) that opens a session
+straight away. To make "Online" mean "RustDesk is ready", turn on
+*Settings → Security → Enable direct IP access* in RustDesk on the PC and set the PC's
+**Port to check** on the board to `21118` (step 4).
+
+For another app, pick **Other app** and give its name and its link with `{id}` where the
+ID goes, e.g. `anydesk:{id}` for AnyDesk. Links that run code (`javascript:`, `data:`,
+`intent:`, `file:`…) are refused. The card's button then says **Open in AnyDesk**.
+
+<p align="center"><img src="screenshots/remote-dialog.png" width="300" alt="The Remote desktop dialog for MEDIA-PC with Other app picked: app name AnyDesk, link anydesk:{id}, and the PC's ID"></p>
+
+| Field | What to type |
+|---|---|
+| **RustDesk** / **Other app** | Which app opens the session. RustDesk needs nothing else. |
+| App name | *Other app* only: the name on the button (*Open in AnyDesk*). |
+| Link | *Other app* only: the app's link, `{id}` where the ID goes. `anydesk:{id}` for AnyDesk; check your app's docs for its own. |
+| ID | The ID the app shows on that PC (spaces are ignored), or its LAN address for RustDesk's direct IP access. |
+
+The ID and the link stay on the phone (or in the browser for the web app); they never go
+to the broker.
+
+## 7. Optional: the PC agent
+
+A small service on the PC adds **Sleep…** and **Shut down…** to its card, and can keep
+the remote-desktop service **off until you tap Open** (on demand), so it isn't listening
+all day. It runs on Windows and Linux; RustDesk works out of the box and other apps by
+their service name.
+
+<p align="center">
+  <img src="screenshots/agent-cards.png" width="260" alt="Three PC cards: GAMING-PC asleep (agent), MEDIA-PC with AnyDesk running, OFFICE-PC with RustDesk off until you open it">
+  <img src="screenshots/agent-menu.png" width="260" alt="The PC's menu with Remote desktop…, Sleep…, Shut down… and Forget…">
+  <img src="screenshots/agent-sleep.png" width="260" alt="The confirmation: Put OFFICE-PC to sleep? Anyone using it loses their session.">
+</p>
+
+### 7.1 Set it up
+
+1. In EMQX, add a login just for that PC's agent, and the rules for it and for the phone
+   (the phone's are the three optional *PC agent* rules in step 2.5).
+2. Install the agent on the PC and fill in its config: name (exactly as on the board),
+   prefix, broker address and the agent's login. Set `"onDemand": true` under `remote`
+   to keep the remote desktop off until you use it.
+3. Within a few seconds the PC's card shows **Agent online**, and its menu gets
+   **Sleep…** and **Shut down…** (each asks first).
+
+Both the broker rules and the install are in the [agent's README](../agent/README.md).
+You type the agent's broker password in its config once; when the agent starts it encrypts
+it (DPAPI on Windows, `systemd-creds` on Linux), so a copy of the file is useless.
+
+### 7.2 What the card shows
+
+The line under the PC's name says what the agent reports (the app part appears once the
+card has a remote desktop, step 6):
+
+| Card line | Meaning |
+|---|---|
+| Agent online · RustDesk running | The service is up: **Open in RustDesk** connects straight away. |
+| Agent online · RustDesk off until you open it | On demand: **Open** asks the agent to start it first. |
+| Agent online · RustDesk service not found | The agent can't find the service: check `remote.service` in its config. |
+| Asleep (agent) / Shut down (agent) | The agent put the PC to sleep or shut it down. Tap **Wake** to bring it back (through the board, as always). |
+| Agent offline | The agent isn't connected: the PC is off, lost its network, or the service stopped. |
+
+### 7.3 Remote desktop on demand
+
+With `onDemand`, the remote-desktop service is stopped when nobody is using it. Tapping
+**Open in RustDesk** then goes like this:
+
+<p align="center"><img src="media/agent-on-demand.svg" width="800" alt="Sequence: Open sends remote on through the broker to the agent; the agent starts RustDesk, waits readySeconds (15 s), reports running; the app opens the session; after idleMinutes with no session the agent stops RustDesk and reports stopped"></p>
+
+1. The button says **Starting RustDesk…** while the agent starts the service.
+2. The agent waits `readySeconds` (15 s for RustDesk, which shows the PC as offline if
+   you connect sooner), then reports *running*, and the app opens the session.
+3. While a session is open, the agent leaves the service alone.
+4. Once nobody has used it for `idleMinutes` (30 by default), the agent stops it again,
+   and the card goes back to *off until you open it*.
+
+The app waits up to 40 s for the service; if it doesn't come up, it says so and the
+agent's log on the PC says why.
 
 ---
 
@@ -278,6 +357,10 @@ set the PC's **Port to check** on the board to `21118` (step 4).
 | Board offline | The broker holds the board's "last will": it lost Wi-Fi or power. Wake requests wait until it reconnects. |
 | No PCs reported | Add an IP to the PC on the board, or add it by name in the app. |
 | A PC you removed on the board is still listed | Removing it on the board leaves its last state on the broker. *⋮ → Forget…* deletes it. |
+| PC agent not allowed (optional) | Add the three optional *PC agent* rules in step 2.5 for the phone login. Only needed if a PC runs the [agent](../agent/README.md). |
+| The agent didn't start RustDesk / *… service not found* | The agent can't find or start the service: check `remote.service` in its config and its log (Event Viewer → Application, source *PocketWakeAgent*, or `journalctl -u pocketwake-agent`). |
+| RustDesk opens but shows the PC as offline | RustDesk wasn't online yet. Raise `remote.readySeconds` in the agent's config (default 15; keep it under 30, the app waits 40 s). |
+| Agent offline right after installing | Run `pocketwake-agent --check --config <file>` on the PC; then check the agent's login and its rules in step 2.5 and the [agent's README](../agent/README.md#broker-rules). |
 | The broker kept `<PC>` (Forget) | The phone login can't publish to `sinkhole/wol/+/state` and `…/result`: add the two optional Forget rules in step 2.5, or delete the PC's topics with a desktop MQTT client using a login that may. |
 
 **The PC doesn't wake** (the board's own Wake button doesn't work either)
@@ -304,5 +387,7 @@ the topics it needs; that's expected.)
 | `<prefix>/wol/<name>/state` | board → app | `online` / `offline`, retained, only for PCs with an IP |
 | `<prefix>/status` | board → app | `online` / `offline`, retained; `offline` is the board's last will |
 | `<prefix>/wol/<name>/state`, `…/result` | app → broker | empty, retained: only when you *Forget* a PC |
+| `<prefix>/pc/<name>/set` | app → PC agent | `sleep`, `shutdown`, `remote on`, QoS 1, not retained; only when a PC runs the [agent](../agent/README.md) |
+| `<prefix>/pc/<name>/agent`, `…/remote` | PC agent → app | agent and remote-desktop service state, retained |
 
 Nothing else is sent: no analytics, no other servers.

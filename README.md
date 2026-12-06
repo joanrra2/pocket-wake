@@ -39,11 +39,23 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
   published for it from the broker (removing it on the board leaves that behind), so it
   stops showing up. Needs the phone login to be allowed to publish to `<prefix>/wol/+/state`
   and `<prefix>/wol/+/result`; see [the optional rules](docs/SETUP.md#2-create-the-mqtt-broker).
-- **Open in RustDesk**: *⋮ → Add RustDesk ID…* on a PC (its RustDesk ID, or its LAN address
-  for direct IP access) adds an **Open in RustDesk** button to the card, so you can wake the
-  PC and connect from the same place. The ID stays on the phone (or in the browser). If the
-  `rustdesk://` link isn't handled, the Android app copies the ID and opens RustDesk to
-  paste it; the web app copies it too.
+- **Open in RustDesk** (or another app): *⋮ → Add remote desktop…* on a PC (its RustDesk
+  ID, or its LAN address for direct IP access) adds an **Open in RustDesk** button to the
+  card, so you can wake the PC and connect from the same place. **Other app** takes any
+  app's name and link with `{id}` where the ID goes (e.g. `anydesk:{id}`). The ID stays on
+  the phone (or in the browser). If the `rustdesk://` link isn't handled, the Android app
+  copies the ID and opens RustDesk to paste it; the web app copies it too.
+- **PC agent** (optional, Windows and Linux): a small service on the PC
+  ([`agent/`](agent/README.md)) adds **Sleep…** and **Shut down…** to its card and shows
+  whether its remote-desktop service is running. *On demand*, it keeps that service off
+  until you tap **Open**, then stops it again once nobody is connected. Its broker
+  password is encrypted on the PC. See [the setup guide](docs/SETUP.md#7-optional-the-pc-agent).
+
+  <p>
+    <img src="docs/screenshots/agent-cards.png" width="230" alt="PC cards with the agent: asleep, AnyDesk running, RustDesk off until you open it">
+    <img src="docs/screenshots/agent-menu.png" width="230" alt="The PC's menu with Remote desktop…, Sleep…, Shut down… and Forget…">
+    <img src="docs/screenshots/remote-dialog.png" width="230" alt="The Remote desktop dialog with Other app: AnyDesk and its link">
+  </p>
 - **Last wake** per PC ("Last woken yesterday · online after 41 s"), kept on the phone.
 - **Ad blocking** card: an on/off switch for the board's blocking (turning it off asks
   first) and its stats (queries blocked, blocklist size, devices), updated every minute.
@@ -107,8 +119,12 @@ In short:
 | `<prefix>/blocking` | board → app | `ON` / `OFF` (retained), ad blocking |
 | `<prefix>/blocking/set` | app → board | `ON` / `OFF` (QoS 1, not retained) |
 | `<prefix>/stats` | board → app | JSON every 60 s: `blocked`, `allowed`, `percent`, `domains`, `clients`; firmware 0.6+ adds `uptime` (s) and `restart` (reason) |
+| `<prefix>/pc/<name>/set` | app → PC agent | `sleep`, `shutdown`, `remote on`, `remote off` (QoS 1, not retained) |
+| `<prefix>/pc/<name>/agent` | PC agent → app | `online` / `sleeping` / `shutting down` / `offline` (retained, last will) |
+| `<prefix>/pc/<name>/remote` | PC agent → app | `running` / `stopped` / `missing` (retained): the remote-desktop service |
 
-The last three are optional: without them the app simply hides the ad-blocking card.
+The blocking and stats topics are optional: without them the app simply hides the
+ad-blocking card. The `pc/` topics are only used with the [PC agent](agent/README.md).
 
 ### Automation (Android)
 

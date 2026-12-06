@@ -192,7 +192,8 @@ test('blocking and stats topics', () => {
   assert.equal(Topics.blocking('sinkhole'), 'sinkhole/blocking');
   assert.equal(Topics.blockingSet('sinkhole'), 'sinkhole/blocking/set');
   assert.equal(Topics.stats('home/sinkhole'), 'home/sinkhole/stats');
-  assert.deepEqual(Topics.filters('sinkhole'), ['sinkhole/status', 'sinkhole/wol/+/state', 'sinkhole/blocking', 'sinkhole/stats', 'sinkhole/wol/+/result']);
+  assert.deepEqual(Topics.filters('sinkhole'), ['sinkhole/status', 'sinkhole/wol/+/state', 'sinkhole/blocking', 'sinkhole/stats', 'sinkhole/wol/+/result',
+    'sinkhole/pc/+/agent', 'sinkhole/pc/+/remote']);
 });
 
 test('parses blocking payloads', () => {
@@ -375,14 +376,71 @@ test('watch-only arrives before the state, and clears when the board gets a MAC'
   assert.equal(C.forgetDiscovered(C.addManual(b, PC))[PC].watchOnly, false);
 });
 
-test('RustDesk IDs: spaces dropped, links and display', () => {
-  const { RustDesk } = C;
-  assert.equal(RustDesk.normalize(' 123 456 789 '), '123456789');
-  assert.equal(RustDesk.normalize('office-pc.lan:21118'), 'office-pc.lan:21118');
-  assert.equal(RustDesk.normalize('192.168.1.40'), '192.168.1.40');
-  for (const bad of ['', '   ', '-abc', 'a/b', 'id?x=1', 'a'.repeat(65)]) assert.equal(RustDesk.normalize(bad), null, bad);
-  assert.equal(RustDesk.uri('123456789'), 'rustdesk://123456789');
-  assert.equal(RustDesk.display('123456789'), '123 456 789');
-  assert.equal(RustDesk.display('1234567890'), '1 234 567 890');
-  assert.equal(RustDesk.display('office-pc'), 'office-pc');
+test('remote desktop: IDs, RustDesk by default, other apps by their link', () => {
+  const { Remote } = C;
+  assert.equal(Remote.normalizeId(' 123 456 789 '), '123456789');
+  assert.equal(Remote.normalizeId('office-pc.lan:21118'), 'office-pc.lan:21118');
+  assert.equal(Remote.normalizeId('192.168.1.40'), '192.168.1.40');
+  for (const bad of ['', '   ', '-abc', 'a/b', 'id?x=1', 'a#b', 'a&b', 'a'.repeat(65)]) assert.equal(Remote.normalizeId(bad), null, bad);
+
+  const rd = Remote.access('123456789');
+  assert.ok(Remote.isRustDesk(rd));
+  assert.equal(rd.app, 'RustDesk');
+  assert.equal(Remote.uri(rd), 'rustdesk://123456789');
+
+  const any = Remote.access('123456789', 'AnyDesk', 'anydesk:{id}');
+  assert.ok(!Remote.isRustDesk(any));
+  assert.equal(Remote.uri(any), 'anydesk:123456789');
+  assert.equal(Remote.linkError('anydesk:{id}'), null);
+  assert.equal(Remote.linkError('https://example.com/connect?to={id}'), null);
+  for (const bad of ['', 'anydesk:', '{id}', 'javascript:alert({id})', 'JavaScript:x{id}', 'intent://{id}#Intent;end',
+    'file:///{id}', 'data:text/html,{id}', 'any desk:{id}', 'x:' + 'a'.repeat(200) + '{id}']) {
+    assert.notEqual(Remote.linkError(bad), null, bad);
+  }
+  assert.notEqual(Remote.appError(' '), null);
+  assert.equal(Remote.appError('AnyDesk'), null);
+
+  assert.equal(Remote.display('123456789'), '123 456 789');
+  assert.equal(Remote.display('1234567890'), '1 234 567 890');
+  assert.equal(Remote.display('office-pc'), 'office-pc');
+});
+
+test('remote desktop: stored entries are checked again, old RustDesk IDs still load', () => {
+  const { Remote } = C;
+  assert.deepEqual(Remote.fromStored('123 456 789'), Remote.access('123456789'));
+  assert.deepEqual(Remote.fromStored({ id: '123456789' }), Remote.access('123456789'));
+  assert.deepEqual(Remote.fromStored({ id: '1', app: 'AnyDesk', link: 'anydesk:{id}' }), Remote.access('1', 'AnyDesk', 'anydesk:{id}'));
+  assert.equal(Remote.fromStored({ id: '1', app: 'x', link: 'javascript:{id}' }), null);
+  assert.equal(Remote.fromStored({ id: 'a/b' }), null);
+  assert.equal(Remote.fromStored(null), null);
+  assert.equal(Remote.fromStored(42), null);
+});
+
+test('PC agent: topics, payloads and the card line', () => {
+  const { Agent } = C;
+  assert.equal(Agent.set('sinkhole', 'OFFICE-PC'), 'sinkhole/pc/OFFICE-PC/set');
+  assert.deepEqual(C.Topics.agentFilters('sinkhole'), ['sinkhole/pc/+/agent', 'sinkhole/pc/+/remote']);
+  assert.equal(Agent.nameFromAgent('sinkhole', 'sinkhole/pc/OFFICE-PC/agent'), 'OFFICE-PC');
+  assert.equal(Agent.nameFromRemote('home/sinkhole', 'home/sinkhole/pc/nas/remote'), 'nas');
+  assert.equal(Agent.nameFromAgent('sinkhole', 'sinkhole/pc/PC/remote'), null);
+  assert.equal(Agent.nameFromAgent('sinkhole', 'sinkhole/pc//agent'), null);
+  assert.equal(Agent.nameFromAgent('sinkhole', 'sinkhole/pc/a/b/agent'), null);
+  assert.equal(Agent.nameFromAgent('sinkhole', 'sinkhole/wol/PC/agent'), null);
+
+  assert.equal(Agent.parsePresence(' Shutting Down '), 'shutting down');
+  assert.equal(Agent.parsePresence(''), null);
+  assert.equal(Agent.parsePresence('rebooting'), null);
+  assert.equal(Agent.parseRemote('stopped'), 'stopped');
+  assert.equal(Agent.parseRemote('1'), null);
+
+  assert.ok(Agent.needsRemoteOn({ presence: 'online', remote: 'stopped' }));
+  assert.ok(!Agent.needsRemoteOn({ presence: 'online', remote: 'running' }));
+  assert.ok(!Agent.needsRemoteOn({ presence: 'sleeping', remote: 'stopped' }));
+  assert.ok(!Agent.needsRemoteOn({ presence: 'online', remote: 'missing' }));
+  assert.ok(!Agent.needsRemoteOn(undefined));
+
+  assert.equal(Agent.describe({ presence: 'online', remote: 'running' }, 'RustDesk'), 'Agent online · RustDesk running');
+  assert.equal(Agent.describe({ presence: 'online', remote: 'stopped' }, 'AnyDesk'), 'Agent online · AnyDesk off until you open it');
+  assert.equal(Agent.describe({ presence: 'sleeping', remote: 'running' }, 'RustDesk'), 'Asleep (agent)');
+  assert.equal(Agent.describe({ presence: 'offline' }, 'RustDesk'), 'Agent offline');
 });

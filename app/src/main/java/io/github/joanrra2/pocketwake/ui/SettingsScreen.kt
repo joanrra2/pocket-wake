@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.joanrra2.pocketwake.BuildConfigInfo
+import io.github.joanrra2.pocketwake.core.AgentTopics
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.Profile
 import io.github.joanrra2.pocketwake.core.SetupLink
@@ -396,6 +397,15 @@ private fun TestReportCard(r: TestReport, prefix: String) {
                     MaterialTheme.colorScheme.primary,
                     "Wake results not allowed (optional)",
                     "With board firmware 0.6 or later, allow this login Subscribe on ${Topics.resultFilter(prefix)} to get the board's own wake results and a Cancel button.",
+                )
+            }
+            if (r.deniedAgents(prefix)) {
+                ReportLine(
+                    Icons.Filled.Info,
+                    MaterialTheme.colorScheme.primary,
+                    "PC agent not allowed (optional)",
+                    "If a PC runs the Pocket Wake agent, allow this login Subscribe on ${Topics.agentFilters(prefix).joinToString(" and ")} " +
+                        "and Publish on ${AgentTopics.setTopic(prefix, "+")} to sleep it, shut it down and start its remote desktop from here.",
                 )
             }
         }

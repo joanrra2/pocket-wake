@@ -41,6 +41,9 @@ data class TestReport(
 
     /** True when the login may not read the board's wake results (firmware 0.6+). */
     fun deniedResults(prefix: String): Boolean = Topics.resultFilter(prefix) in denied
+
+    /** True when the login may not read the PC agents' topics (optional). */
+    fun deniedAgents(prefix: String): Boolean = Topics.agentFilters(prefix).any { it in denied }
 }
 
 object ConnectionTest {

@@ -55,10 +55,14 @@ object Topics {
      * state and result topics when the user forgets a PC (an empty retained message).
      */
     fun filters(prefix: String) =
-        listOf(statusTopic(prefix), stateFilter(prefix), blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix))
+        listOf(statusTopic(prefix), stateFilter(prefix), blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix)) +
+            agentFilters(prefix)
 
-    /** Filters the app works without (older boards, or a login not allowed to read them). */
-    fun optionalFilters(prefix: String) = listOf(blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix))
+    /** The PC agents' topics (see [AgentTopics]): optional, only PCs running the agent use them. */
+    fun agentFilters(prefix: String) = listOf(AgentTopics.agentFilter(prefix), AgentTopics.remoteFilter(prefix))
+
+    /** Filters the app works without (older boards, no PC agent, or a login not allowed to read them). */
+    fun optionalFilters(prefix: String) = listOf(blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix)) + agentFilters(prefix)
 
     /** Host name from `<prefix>/wol/<name>/state`, or null when [topic] is something else. */
     fun hostFromStateTopic(prefix: String, topic: String): String? = hostFrom(prefix, topic, "/state")

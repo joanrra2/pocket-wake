@@ -5,7 +5,7 @@ import * as Store from './store.js';
 import { openSession, testConnection } from './broker.js';
 
 const VERSION = '0.2.0';
-const { Topics, Format, RustDesk } = C;
+const { Topics, Format, Remote, Agent } = C;
 
 const state = {
   profile: C.defaultProfile(),
@@ -16,7 +16,9 @@ const state = {
   blocking: C.newBlocking(),
   stats: null,
   book: {},
-  rustDeskIds: {}, // PC name → RustDesk ID, this browser only
+  remote: {}, // PC name → { id, app, link }, this browser only
+  agents: {}, // PC name → { presence, remote } from its Pocket Wake agent
+  startingRemote: {}, // PC name → timer while an on-demand agent starts the service
   lastMessageAt: null,
   now: Date.now(),
   view: 'home',
@@ -84,6 +86,14 @@ function disconnect() {
 
 function onMessage(prefix, m) {
   const now = Date.now();
+  const agentFor = Agent.nameFromAgent(prefix, m.topic);
+  const remoteFor = agentFor ? null : Agent.nameFromRemote(prefix, m.topic);
+  if (agentFor || remoteFor) {
+    onAgentMessage(agentFor || remoteFor, agentFor ? 'presence' : 'remote', m.payload);
+    state.lastMessageAt = now;
+    render();
+    return;
+  }
   if (m.topic === Topics.blocking(prefix) || m.topic === Topics.stats(prefix)) {
     if (m.topic === Topics.blocking(prefix)) {
       const on = C.parseBlocking(m.payload);
@@ -149,6 +159,28 @@ function scheduleTick() {
   }, C.anyBusy(state.book) || state.blocking.requested !== null ? 1000 : 15000);
 }
 
+function onAgentMessage(name, field, payload) {
+  const value = field === 'presence' ? Agent.parsePresence(payload) : Agent.parseRemote(payload);
+  const agents = { ...state.agents };
+  // A cleared or unknown presence means no agent (any more) on that PC.
+  if (field === 'presence' && !value) delete agents[name];
+  else agents[name] = { ...agents[name], [field]: value };
+  state.agents = agents;
+  if (state.startingRemote[name] && agents[name]?.remote === 'running') {
+    stopStartingRemote(name);
+    const r = state.remote[name];
+    // Browsers only open another app's link from a tap, so this may need one more.
+    if (r) { location.href = Remote.uri(r); toast(`${r.app} is running on ${name} · tap Open if it didn't open`); }
+  }
+}
+
+function stopStartingRemote(name) {
+  clearTimeout(state.startingRemote[name]);
+  const s = { ...state.startingRemote };
+  delete s[name];
+  state.startingRemote = s;
+}
+
 function persistLastWakes() {
   savedLastWakes = C.mergeLastWakes(savedLastWakes, state.book);
   Store.saveLastWakes(savedLastWakes);
@@ -209,25 +241,54 @@ function addHost(name) {
   render();
 }
 
-function editRustDeskId(name) {
-  const current = state.rustDeskIds[name];
-  const input = prompt(
-    `RustDesk ID for ${name}
+function setRemote(name, access) {
+  const map = { ...state.remote };
+  if (access) map[name] = access; else delete map[name];
+  state.remote = map;
+  Store.saveRemote(map);
+  render();
+}
 
-The ID RustDesk shows on that PC, or its LAN address for direct IP access. Saved only in this browser. Leave empty to remove it.`,
-    current ? RustDesk.display(current) : '',
-  );
-  if (input === null) return;
-  const ids = { ...state.rustDeskIds };
-  if (!input.trim()) {
-    delete ids[name];
-  } else {
-    const id = RustDesk.normalize(input);
-    if (!id) { toast('Not a RustDesk ID: letters, digits, dots, dashes or a colon only'); return; }
-    ids[name] = id;
+async function sendToAgent(name, command) {
+  const words = { sleep: ['Put', 'to sleep', 'Sleep'], shutdown: ['Shut down', '', 'Shut down'] }[command];
+  const warn = command === 'sleep'
+    ? 'Anyone using it loses their session. Wake it again from here.'
+    : 'Anyone using it loses unsaved work. Wake it again from here (Wake-on-LAN must work from shutdown).';
+  if (!session || !confirm(`${words[0]} ${name}${words[1] ? ' ' + words[1] : ''}?\n\n${warn}`)) return;
+  try {
+    await session.publish(Agent.set(state.profile.prefix, name), command);
+    toast(command === 'sleep' ? `Sent: ${name} goes to sleep` : `Sent: ${name} shuts down`);
+  } catch (e) {
+    toast(`Not sent: ${e.message || 'not connected'}`);
   }
-  state.rustDeskIds = ids;
-  Store.saveRustDeskIds(ids);
+}
+
+// Opening a remote session. The link opens the app by itself; when the PC's agent keeps the
+// service off until needed ("on demand"), ask it to start first and open once it runs.
+async function openRemote(name, e) {
+  const r = state.remote[name];
+  if (!r) return;
+  // Decided before any await: only then can the link still be stopped.
+  const ask = Agent.needsRemoteOn(state.agents[name]) && !!session;
+  if (ask) e.preventDefault();
+  // Copy the ID too, for when nothing handles the link (app not installed, or iPhone).
+  try { await navigator.clipboard.writeText(r.id); } catch { /* the link still opens */ }
+  if (!ask) { toast(`Opening ${r.app} · ID copied`); return; }
+  if (state.startingRemote[name]) return;
+  try {
+    await session.publish(Agent.set(state.profile.prefix, name), 'remote on');
+  } catch (err) {
+    toast(`Couldn't ask ${name}'s agent: ${err.message || 'not connected'}`);
+    return;
+  }
+  state.startingRemote = {
+    ...state.startingRemote,
+    [name]: setTimeout(() => {
+      stopStartingRemote(name);
+      toast(`${name}'s agent didn't start ${r.app}`);
+      render();
+    }, C.REMOTE_ON_WAIT_MS),
+  };
   render();
 }
 
@@ -263,6 +324,7 @@ async function saveSettings() {
     state.board = { presence: 'unknown', since: null };
     state.blocking = C.newBlocking();
     state.stats = null;
+    state.agents = {};
   }
   state.testReport = null;
   go('home');
@@ -451,7 +513,9 @@ function hostCard(h) {
   const label = h.wake.kind === 'timedOut' || h.wake.kind === 'failed' ? 'Retry' : 'Wake';
   const disabled = connected() ? '' : 'disabled';
   const menuOpen = state.menuFor === h.name;
-  const rd = state.rustDeskIds[h.name];
+  const rd = state.remote[h.name];
+  const agent = state.agents[h.name];
+  const starting = !!state.startingRemote[h.name];
   let origin = 'Added by you · no IP on the board';
   if (h.watchOnly) origin = 'Watched by the board · no MAC to wake it';
   else if (h.reportsState) origin = h.manual ? 'Reported by the board · added by you' : 'Reported by the board';
@@ -472,7 +536,9 @@ function hostCard(h) {
         <button class="icon-btn" data-action="menu" data-name="${n}" aria-label="More for ${n}" aria-expanded="${menuOpen}">${icon('more')}</button>
         ${menuOpen ? `<div class="menu-list" role="menu">
           ${h.watchOnly ? '' : `<button role="menuitem" data-action="copy" data-name="${n}">Copy wake topic</button>`}
-          <button role="menuitem" data-action="rustdesk-id" data-name="${n}">${rd ? 'Change' : 'Add'} RustDesk ID…</button>
+          <button role="menuitem" data-action="remote-edit" data-name="${n}">${rd ? 'Remote desktop…' : 'Add remote desktop…'}</button>
+          ${Agent.online(agent) ? `<button role="menuitem" data-action="agent" data-command="sleep" data-name="${n}" ${disabled}>Sleep…</button>
+          <button role="menuitem" data-action="agent" data-command="shutdown" data-name="${n}" ${disabled}>Shut down…</button>` : ''}
           ${h.manual ? `<button role="menuitem" data-action="remove" data-name="${n}">${h.reportsState ? 'Unpin (keep while the board reports it)' : 'Remove'}</button>` : ''}
           <div class="note">${origin}</div>
         </div>` : ''}
@@ -480,9 +546,10 @@ function hostCard(h) {
     </div>
     ${wakeSection(h)}
     ${h.lastWake && h.wake.kind === 'idle' ? `<div class="host-foot">Last woken ${Format.ago(state.now, h.lastWake.at)}${h.lastWake.s != null ? ` · online after ${Format.seconds(h.lastWake.s)}` : ''}</div>` : ''}
+    ${agent ? `<div class="host-foot">${esc(Agent.describe(agent, rd ? rd.app : 'Remote desktop'))}</div>` : ''}
     ${rd ? `<div class="host-remote">
-      <a class="btn ${online && !busy ? 'tonal' : 'outline'}" href="${esc(RustDesk.uri(rd))}" data-action="rustdesk" data-name="${n}">Open in RustDesk</a>
-      <span class="id">${esc(RustDesk.display(rd))}</span>
+      <a class="btn ${online && !busy ? 'tonal' : 'outline'} ${starting ? 'disabled' : ''}" href="${esc(Remote.uri(rd))}" data-action="remote" data-name="${n}" ${starting ? 'aria-disabled="true"' : ''}>${starting ? `Starting ${esc(rd.app)}…` : `Open in ${esc(rd.app)}`}</a>
+      <span class="id">${esc(Remote.display(rd.id))}</span>
     </div>` : ''}
   </article>`;
 }
@@ -643,7 +710,8 @@ function renderSettingsDynamic() {
   document.getElementById('topics').innerHTML =
     `<div>wake    ${esc(prefix)}/wol/&lt;PC&gt;/set</div><div>state   ${esc(prefix)}/wol/+/state</div><div>board   ${esc(prefix)}/status</div>` +
     `<div class="muted">optional, for the ad-blocking card:</div><div>read    ${esc(prefix)}/blocking, ${esc(prefix)}/stats</div><div>switch  ${esc(prefix)}/blocking/set</div>` +
-    `<div class="muted">optional, board firmware 0.6+ (wake results, Cancel):</div><div>result  ${esc(prefix)}/wol/+/result</div>`;
+    `<div class="muted">optional, board firmware 0.6+ (wake results, Cancel):</div><div>result  ${esc(prefix)}/wol/+/result</div>` +
+    `<div class="muted">optional, PCs running the Pocket Wake agent:</div><div>read    ${esc(prefix)}/pc/+/agent, ${esc(prefix)}/pc/+/remote</div><div>command ${esc(prefix)}/pc/+/set</div>`;
   const btn = document.getElementById('test-btn');
   btn.disabled = state.testing;
   btn.innerHTML = state.testing ? '<span class="spinner"></span>Testing…' : 'Test connection';
@@ -671,6 +739,7 @@ function reportCard(r) {
   if (r.blocking === true || r.blocking === false) parts.push(line('check', 'ok-c', `Ad blocking ${r.blocking ? 'on' : 'off'}`, "The home screen shows a switch and the board's stats."));
   else if (optional.length) parts.push(line('info', 'pri-c', 'Ad-blocking switch not allowed (optional)', `To see and switch ad blocking here, allow this login Subscribe on ${r.prefix}/blocking and ${r.prefix}/stats, and Publish on ${r.prefix}/blocking/set.`));
   if (denied.includes(Topics.resultFilter(r.prefix))) parts.push(line('info', 'pri-c', 'Wake results not allowed (optional)', `With board firmware 0.6 or later, allow this login Subscribe on ${Topics.resultFilter(r.prefix)} to get the board's own wake results and a Cancel button.`));
+  if (Topics.agentFilters(r.prefix).some((f) => denied.includes(f))) parts.push(line('info', 'pri-c', 'PC agent not allowed (optional)', `If a PC runs the Pocket Wake agent, allow this login Subscribe on ${Topics.agentFilters(r.prefix).join(' and ')} and Publish on ${Agent.set(r.prefix, '+')} to sleep it, shut it down and start its remote desktop from here.`));
   return `<section class="card high report mt16">${parts.join('')}</section>`;
 }
 
@@ -700,14 +769,9 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'remove': state.menuFor = null; removeHost(name); break;
-    case 'rustdesk-id': state.menuFor = null; render(); editRustDeskId(name); break;
-    case 'rustdesk': {
-      // The link itself opens RustDesk; copy the ID too, for when nothing handles rustdesk://
-      // (RustDesk not installed, or iPhone).
-      const id = state.rustDeskIds[name];
-      try { await navigator.clipboard.writeText(id); toast('Opening RustDesk · ID copied'); } catch { /* the link still opens */ }
-      break;
-    }
+    case 'remote-edit': state.menuFor = null; render(); openRemoteDialog(name); break;
+    case 'remote': if (state.startingRemote[name]) e.preventDefault(); else await openRemote(name, e); break;
+    case 'agent': state.menuFor = null; render(); sendToAgent(name, el.dataset.command); break;
     case 'add': openAddDialog(); break;
     case 'install': if (installPrompt) { installPrompt.prompt(); installPrompt = null; render(); } break;
     case 'hide-install': state.installHintDismissed = true; render(); break;
@@ -724,7 +788,7 @@ app.addEventListener('click', async (e) => {
         disconnect();
         await Store.forgetAll();
         savedLastWakes = {};
-        Object.assign(state, { profile: C.defaultProfile(), book: {}, rustDeskIds: {}, board: { presence: 'unknown', since: null }, blocking: C.newBlocking(), stats: null, testReport: null, passwordLost: false, lastMessageAt: null });
+        Object.assign(state, { profile: C.defaultProfile(), book: {}, remote: {}, agents: {}, board: { presence: 'unknown', since: null }, blocking: C.newBlocking(), stats: null, testReport: null, passwordLost: false, lastMessageAt: null });
         go('settings');
         toast('Saved settings erased');
       }
@@ -779,6 +843,78 @@ document.getElementById('add-form').addEventListener('submit', (e) => {
 });
 dialog.querySelector('[data-action=add-cancel]').addEventListener('click', () => dialog.close());
 
+// --- remote-desktop dialog ------------------------------------------------------------------
+
+const remoteDialog = document.getElementById('remote-dialog');
+const rf = document.getElementById('remote-form');
+let remoteFor = null;
+
+function loadRemote() {
+  const out = {};
+  for (const [name, v] of Object.entries(Store.loadRemote())) {
+    const r = Remote.fromStored(v);
+    if (r) out[name] = r;
+  }
+  return out;
+}
+
+/** { access, removing, errors } from the dialog's fields. */
+function readRemoteForm() {
+  const rustDesk = rf.elements.provider.value === 'rustdesk';
+  const id = rf.elements.id.value;
+  const app = rf.elements.app.value;
+  const link = rf.elements.link.value;
+  const errors = {
+    id: id.trim() && !Remote.normalizeId(id) ? 'Letters, digits, dots, dashes or a colon only' : null,
+    app: rustDesk || !app ? null : Remote.appError(app),
+    link: rustDesk || !link ? null : Remote.linkError(link),
+  };
+  const n = Remote.normalizeId(id);
+  let access = null;
+  if (n && rustDesk) access = Remote.access(n);
+  else if (n && !Remote.appError(app) && !Remote.linkError(link)) access = Remote.access(n, app.trim(), link.trim());
+  return { access, removing: !id.trim() && !!state.remote[remoteFor], errors, rustDesk };
+}
+
+function refreshRemote() {
+  const { access, removing, errors, rustDesk } = readRemoteForm();
+  document.getElementById('remote-other').hidden = rustDesk;
+  document.getElementById('remote-id-label').textContent = rustDesk ? 'RustDesk ID' : 'ID';
+  for (const name of ['id', 'app', 'link']) {
+    const field = rf.elements[name].closest('.field');
+    const help = field.querySelector('.field-help');
+    field.classList.toggle('invalid', !!errors[name]);
+    help.textContent = errors[name] || help.dataset.default;
+  }
+  const ok = document.getElementById('remote-ok');
+  ok.textContent = removing ? 'Remove' : 'Save';
+  ok.disabled = !removing && !access;
+}
+
+function openRemoteDialog(name) {
+  remoteFor = name;
+  const cur = state.remote[name];
+  const other = cur && !Remote.isRustDesk(cur);
+  document.getElementById('remote-title').textContent = `Remote desktop for ${name}`;
+  rf.elements.provider.value = other ? 'other' : 'rustdesk';
+  rf.elements.id.value = cur ? Remote.display(cur.id) : '';
+  rf.elements.app.value = other ? cur.app : '';
+  rf.elements.link.value = other ? cur.link : '';
+  refreshRemote();
+  remoteDialog.showModal();
+  rf.elements.id.focus();
+}
+
+rf.addEventListener('input', refreshRemote);
+rf.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const { access, removing } = readRemoteForm();
+  if (!removing && !access) return;
+  setRemote(remoteFor, removing ? null : access);
+  remoteDialog.close();
+});
+remoteDialog.querySelector('[data-action=remote-cancel]').addEventListener('click', () => remoteDialog.close());
+
 // --- start --------------------------------------------------------------------------------
 
 async function start() {
@@ -787,7 +923,7 @@ async function start() {
   state.remember = loaded.remember;
   state.passwordLost = loaded.passwordLost;
   savedLastWakes = Store.loadLastWakes();
-  state.rustDeskIds = Store.loadRustDeskIds();
+  state.remote = loadRemote();
   setBook(C.withManual({}, Store.loadManual()));
   state.view = location.hash === '#settings' ? 'settings' : 'home';
   applySetupFromUrl();

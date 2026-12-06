@@ -2,8 +2,17 @@ package io.github.joanrra2.pocketwake.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import io.github.joanrra2.pocketwake.core.AgentInfo
+import io.github.joanrra2.pocketwake.core.AgentPresence
+import io.github.joanrra2.pocketwake.core.RemoteAccess
+import io.github.joanrra2.pocketwake.core.RemoteService
 import io.github.joanrra2.pocketwake.core.Blocking
 import io.github.joanrra2.pocketwake.core.BoardStats
 import io.github.joanrra2.pocketwake.core.BoardResult
@@ -113,6 +122,51 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w400dp-h1240dp-xxhdpi") fun settings() = shot("settings") { Settings() }
+
+    // --- PC agent and remote desktop (docs/SETUP.md step 7, agent/README.md) ---
+
+    /** Three PCs: RustDesk on demand (off until opened), AnyDesk running, and one the agent put to sleep. */
+    private fun withAgents() = UiState(
+        profile = profile,
+        connection = Connection.Connected(now - 14 * min),
+        board = BoardState(Presence.ONLINE, null),
+        book = HostBook()
+            .onState("OFFICE-PC", Presence.ONLINE, now - 95 * min, live = false)
+            .onState("MEDIA-PC", Presence.ONLINE, now - 30 * min, live = false)
+            .onState("GAMING-PC", Presence.OFFLINE, now - 8 * min, live = false)
+            .withLastWakes(mapOf("OFFICE-PC" to LastWake(now - 95 * min, 38))),
+        remote = mapOf(
+            "OFFICE-PC" to RemoteAccess("123456789"),
+            "MEDIA-PC" to RemoteAccess("912345678", app = "AnyDesk", link = "anydesk:{id}"),
+            "GAMING-PC" to RemoteAccess("554123987"),
+        ),
+        agents = mapOf(
+            "OFFICE-PC" to AgentInfo(AgentPresence.ONLINE, RemoteService.STOPPED),
+            "MEDIA-PC" to AgentInfo(AgentPresence.ONLINE, RemoteService.RUNNING),
+            "GAMING-PC" to AgentInfo(AgentPresence.SLEEPING, RemoteService.STOPPED),
+        ),
+        lastMessageAt = now - 4_000,
+        now = now,
+    )
+
+    @Test @Config(qualifiers = "w400dp-h1000dp-xxhdpi") fun agentCards() = shot("agent-cards") { Home(withAgents()) }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test @Config(qualifiers = "w400dp-h1000dp-xxhdpi") fun agentMenu() {
+        compose.setContent { PocketWakeTheme(dark = false, dynamic = false) { Home(withAgents()) } }
+        compose.onNodeWithContentDescription("More for OFFICE-PC").performClick()
+        compose.waitForIdle()
+        captureScreenRoboImage("../docs/screenshots/agent-menu.png")
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test @Config(qualifiers = "w400dp-h1000dp-xxhdpi") fun agentSleepConfirm() {
+        compose.setContent { PocketWakeTheme(dark = false, dynamic = false) { Home(withAgents()) } }
+        compose.onNodeWithContentDescription("More for OFFICE-PC").performClick()
+        compose.onNodeWithText("Sleep…").performClick()
+        compose.waitForIdle()
+        captureScreenRoboImage("../docs/screenshots/agent-sleep.png")
+    }
 
     @Test @Config(qualifiers = "w360dp-h640dp-xxhdpi") fun play3Settings() = shot("3_settings", dir = play) { Settings() }
 
