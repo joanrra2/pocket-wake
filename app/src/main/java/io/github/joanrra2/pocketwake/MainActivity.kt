@@ -132,6 +132,7 @@ private fun PocketWakeApp(
                 onCancelQueuedWake = vm::cancelQueuedWake,
                 onPin = vm::pinShortcut,
                 onForgetHost = vm::forgetHost,
+                onSetRustDeskId = vm::setRustDeskId,
                 onOpenSettings = { settingsOpen = true },
             )
         }

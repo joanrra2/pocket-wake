@@ -12,6 +12,7 @@ import io.github.joanrra2.pocketwake.core.BoardResult
 import io.github.joanrra2.pocketwake.core.HostBook
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.Profile
+import io.github.joanrra2.pocketwake.core.RustDesk
 import io.github.joanrra2.pocketwake.core.Topics
 import io.github.joanrra2.pocketwake.core.WakeStatus
 import io.github.joanrra2.pocketwake.data.SettingsRepository
@@ -55,6 +56,8 @@ data class UiState(
     val stats: BoardStats? = null,
     /** A PC to wake as soon as the broker connects (from a shortcut or another app). */
     val queuedWake: String? = null,
+    /** RustDesk ID per PC name, saved on this phone only. */
+    val rustDeskIds: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -78,7 +81,13 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
     init {
         val profile = repo.loadProfile()
         val book = HostBook().withManual(repo.loadManualHosts()).withLastWakes(repo.loadLastWakes())
-        _ui.value = UiState(profile = profile, passwordLost = repo.passwordLost(), savedWithoutTls = repo.savedWithoutTls(), book = book)
+        _ui.value = UiState(
+            profile = profile,
+            passwordLost = repo.passwordLost(),
+            savedWithoutTls = repo.savedWithoutTls(),
+            book = book,
+            rustDeskIds = repo.loadRustDeskIds(),
+        )
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
     }
 
@@ -351,6 +360,15 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
             "The broker kept $name. The phone login may not be allowed to publish to " +
                 "${Topics.stateTopic(prefix, "+")} (see the setup guide, step 2.5)."
         }
+    }
+
+    /** Saves (or, when blank, removes) the RustDesk ID for [name]. False if it isn't valid. */
+    fun setRustDeskId(name: String, input: String): Boolean {
+        val id = if (input.isBlank()) null else RustDesk.normalize(input) ?: return false
+        _ui.update { it.copy(rustDeskIds = if (id == null) it.rustDeskIds - name else it.rustDeskIds + (name to id)) }
+        val map = _ui.value.rustDeskIds
+        viewModelScope.launch(Dispatchers.IO) { repo.saveRustDeskIds(map) }
+        return true
     }
 
     private fun saveManual() {

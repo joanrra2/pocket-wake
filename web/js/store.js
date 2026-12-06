@@ -102,6 +102,8 @@ export const loadManual = () => (Array.isArray(readAll().manual) ? readAll().man
 export const saveManual = (names) => patch({ manual: names });
 export const loadLastWakes = () => readAll().lastWakes || {};
 export const saveLastWakes = (map) => patch({ lastWakes: map });
+export const loadRustDeskIds = () => readAll().rustdesk || {};
+export const saveRustDeskIds = (map) => patch({ rustdesk: map });
 
 /** Stable random MQTT client id for this browser, e.g. "pocketwake-web-3f9a1c2e". */
 export function clientId() {

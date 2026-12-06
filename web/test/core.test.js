@@ -374,3 +374,15 @@ test('watch-only arrives before the state, and clears when the board gets a MAC'
   assert.equal(woken[PC].wake.kind, 'waiting');
   assert.equal(C.forgetDiscovered(C.addManual(b, PC))[PC].watchOnly, false);
 });
+
+test('RustDesk IDs: spaces dropped, links and display', () => {
+  const { RustDesk } = C;
+  assert.equal(RustDesk.normalize(' 123 456 789 '), '123456789');
+  assert.equal(RustDesk.normalize('office-pc.lan:21118'), 'office-pc.lan:21118');
+  assert.equal(RustDesk.normalize('192.168.1.40'), '192.168.1.40');
+  for (const bad of ['', '   ', '-abc', 'a/b', 'id?x=1', 'a'.repeat(65)]) assert.equal(RustDesk.normalize(bad), null, bad);
+  assert.equal(RustDesk.uri('123456789'), 'rustdesk://123456789');
+  assert.equal(RustDesk.display('123456789'), '123 456 789');
+  assert.equal(RustDesk.display('1234567890'), '1 234 567 890');
+  assert.equal(RustDesk.display('office-pc'), 'office-pc');
+});

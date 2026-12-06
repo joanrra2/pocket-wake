@@ -530,3 +530,21 @@ export const Format = {
 
 /** 1, 2, 4, 8, 16, 30, 30... seconds. */
 export const backoffSeconds = (attempt) => Math.min(30, 2 ** Math.min(Math.max(attempt - 1, 0), 5));
+
+// --- RustDesk ---------------------------------------------------------------------------
+// A PC's RustDesk ID, saved in this browser only, gives its card an "Open in RustDesk" link.
+// Same rules as the Android app (core/RustDesk.kt).
+
+const RUSTDESK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+export const RustDesk = {
+  /** The ID without spaces ("123 456 789" → "123456789"), or null when it isn't one. */
+  normalize(input) {
+    const id = String(input ?? '').replace(/\s+/g, '');
+    return RUSTDESK_ID.test(id) ? id : null;
+  },
+  /** The link RustDesk registers on desktop and Android. */
+  uri: (id) => `rustdesk://${id}`,
+  /** Numeric IDs in groups of three, like RustDesk shows them; others unchanged. */
+  display: (id) => (/^\d+$/.test(id) ? id.replace(/\B(?=(\d{3})+$)/g, ' ') : id),
+};

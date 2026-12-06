@@ -72,6 +72,16 @@ class SettingsRepository(context: Context) {
         prefs.edit { putString(K_LAST_WAKES, o.toString()) }
     }
 
+    /** RustDesk ID per PC name, kept only on this phone. */
+    fun loadRustDeskIds(): Map<String, String> = runCatching {
+        val o = JSONObject(prefs.getString(K_RUSTDESK, "{}") ?: "{}")
+        o.keys().asSequence().associateWith { o.getString(it) }
+    }.getOrDefault(emptyMap())
+
+    fun saveRustDeskIds(map: Map<String, String>) {
+        prefs.edit { putString(K_RUSTDESK, JSONObject(map as Map<*, *>).toString()) }
+    }
+
     /** Stable random MQTT client id for this install, e.g. "pocketwake-3f9a1c2e". */
     fun clientId(): String = prefs.getString(K_CLIENT_ID, null) ?: run {
         val id = "pocketwake-" + UUID.randomUUID().toString().take(8)
@@ -100,6 +110,7 @@ class SettingsRepository(context: Context) {
         const val K_PREFIX = "topic.prefix"
         const val K_MANUAL = "hosts.manual"
         const val K_LAST_WAKES = "hosts.lastWakes"
+        const val K_RUSTDESK = "hosts.rustdesk"
         const val K_CLIENT_ID = "mqtt.clientId"
     }
 }

@@ -39,6 +39,11 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
   published for it from the broker (removing it on the board leaves that behind), so it
   stops showing up. Needs the phone login to be allowed to publish to `<prefix>/wol/+/state`
   and `<prefix>/wol/+/result`; see [the optional rules](docs/SETUP.md#2-create-the-mqtt-broker).
+- **Open in RustDesk**: *⋮ → Add RustDesk ID…* on a PC (its RustDesk ID, or its LAN address
+  for direct IP access) adds an **Open in RustDesk** button to the card, so you can wake the
+  PC and connect from the same place. The ID stays on the phone (or in the browser). If the
+  `rustdesk://` link isn't handled, the Android app copies the ID and opens RustDesk to
+  paste it; the web app copies it too.
 - **Last wake** per PC ("Last woken yesterday · online after 41 s"), kept on the phone.
 - **Ad blocking** card: an on/off switch for the board's blocking (turning it off asks
   first) and its stats (queries blocked, blocklist size, devices), updated every minute.
@@ -56,6 +61,8 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
 ## Privacy and permissions
 
 - `INTERNET`, plus `CAMERA` only when you tap **Scan** to read the board's setup QR code.
+  The app also declares that it looks for the RustDesk app (`com.carriez.flutter_hbb`), only
+  to open it for **Open in RustDesk**.
   Frames are decoded on the phone with [ZXing](https://github.com/zxing/zxing) (Apache 2.0):
   no Google services, nothing uploaded. No analytics, no ads, no trackers, no background
   service: the app connects only while it is open and disconnects when you leave it.

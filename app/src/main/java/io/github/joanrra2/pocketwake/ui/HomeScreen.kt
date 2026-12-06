@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import io.github.joanrra2.pocketwake.core.Format
 import io.github.joanrra2.pocketwake.core.Host
 import io.github.joanrra2.pocketwake.core.Presence
+import io.github.joanrra2.pocketwake.core.RustDesk
 import io.github.joanrra2.pocketwake.core.Topics
 import io.github.joanrra2.pocketwake.core.WAKE_TIMEOUT_MS
 import io.github.joanrra2.pocketwake.core.WakeStatus
@@ -106,6 +107,8 @@ fun HomeScreen(
     onCancelWake: (String) -> Unit = {},
     /** Deletes a PC's retained topics on the broker; returns the message to show. */
     onForgetHost: suspend (String) -> String = { "" },
+    /** Saves (blank: removes) a PC's RustDesk ID; false when it isn't valid. */
+    onSetRustDeskId: (String, String) -> Boolean = { _, _ -> false },
 ) {
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
@@ -206,6 +209,8 @@ fun HomeScreen(
                     onPin = { onPin(host.name) },
                     // The screen's scope: the card leaves the list once the broker confirms.
                     onForget = { screenScope.launch { snackbar.showSnackbar(onForgetHost(host.name)) } },
+                    rustDeskId = ui.rustDeskIds[host.name],
+                    onSetRustDeskId = { onSetRustDeskId(host.name, it) },
                     snackbar = snackbar,
                 )
             }
@@ -426,6 +431,8 @@ private fun HostCard(
     onRemove: () -> Unit,
     onPin: () -> Boolean,
     onForget: () -> Unit,
+    rustDeskId: String?,
+    onSetRustDeskId: (String) -> Boolean,
     snackbar: SnackbarHostState,
 ) {
     val status = LocalStatusColors.current
@@ -435,6 +442,7 @@ private fun HostCard(
     val canPin = remember { WakeShortcuts.canPin(context) }
     var menu by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
+    var editRustDesk by remember { mutableStateOf(false) }
     val busy = host.wake.isBusy
     val online = host.presence == Presence.ONLINE
 
@@ -516,6 +524,10 @@ private fun HostCard(
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text(if (rustDeskId == null) "Add RustDesk ID…" else "Change RustDesk ID…") },
+                            onClick = { menu = false; editRustDesk = true },
+                        )
                         if (host.manual) {
                             DropdownMenuItem(
                                 text = { Text(if (host.reportsState) "Unpin (keep while the board reports it)" else "Remove") },
@@ -557,7 +569,40 @@ private fun HostCard(
                     modifier = Modifier.padding(start = 62.dp),
                 )
             }
+            if (rustDeskId != null) {
+                Row(
+                    Modifier.padding(start = 62.dp, end = 8.dp, top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val open = {
+                        openRustDesk(context, rustDeskId)?.let { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                        Unit
+                    }
+                    // Stronger once the PC is up: that's when a session can start.
+                    if (online && !busy) {
+                        FilledTonalButton(onClick = open) { Text("Open in RustDesk") }
+                    } else {
+                        OutlinedButton(onClick = open) { Text("Open in RustDesk") }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        RustDesk.display(rustDeskId),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
+    }
+    if (editRustDesk) {
+        RustDeskIdDialog(
+            pcName = host.name,
+            current = rustDeskId,
+            onSave = { if (onSetRustDeskId(it)) editRustDesk = false },
+            onDismiss = { editRustDesk = false },
+        )
     }
     if (confirmForget) {
         AlertDialog(
@@ -825,6 +870,48 @@ private fun AddHostDialog(existing: Set<String>, onDismiss: () -> Unit, onAdd: (
             }
         },
         confirmButton = { TextButton(onClick = { onAdd(name) }, enabled = error == null) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun RustDeskIdDialog(
+    pcName: String,
+    current: String?,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by rememberSaveable { mutableStateOf(current?.let(RustDesk::display) ?: "") }
+    val error = RustDesk.error(text)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("RustDesk ID for $pcName") },
+        text = {
+            Column {
+                Text(
+                    "The ID RustDesk shows on that PC, or its LAN address if you use direct IP " +
+                        "access. Saved only on this phone; the card then gets an Open in RustDesk button.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(80) },
+                    label = { Text("RustDesk ID") },
+                    placeholder = { Text("123 456 789") },
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text) }, enabled = error == null && (text.isNotBlank() || current != null)) {
+                Text(if (text.isBlank() && current != null) "Remove" else "Save")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

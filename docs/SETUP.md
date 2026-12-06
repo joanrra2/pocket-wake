@@ -249,6 +249,12 @@ Other results:
 
 Then connect to the PC with Remote Desktop, RustDesk, AnyDesk, Parsec…
 
+**RustDesk from the same card**: on the PC's card, *⋮ → Add RustDesk ID…* and type the ID
+RustDesk shows on that PC. The card gets an **Open in RustDesk** button (highlighted once
+the PC is online) that opens a session straight away. To make "Online" mean "RustDesk is
+ready", turn on *Settings → Security → Enable direct IP access* in RustDesk on the PC and
+set the PC's **Port to check** on the board to `21118` (step 4).
+
 ---
 
 ## Troubleshooting

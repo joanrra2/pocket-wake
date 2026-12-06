@@ -5,7 +5,7 @@ import * as Store from './store.js';
 import { openSession, testConnection } from './broker.js';
 
 const VERSION = '0.2.0';
-const { Topics, Format } = C;
+const { Topics, Format, RustDesk } = C;
 
 const state = {
   profile: C.defaultProfile(),
@@ -16,6 +16,7 @@ const state = {
   blocking: C.newBlocking(),
   stats: null,
   book: {},
+  rustDeskIds: {}, // PC name → RustDesk ID, this browser only
   lastMessageAt: null,
   now: Date.now(),
   view: 'home',
@@ -205,6 +206,28 @@ async function setBlocking(on) {
 function addHost(name) {
   setBook(C.addManual(state.book, name));
   Store.saveManual(C.manualNames(state.book));
+  render();
+}
+
+function editRustDeskId(name) {
+  const current = state.rustDeskIds[name];
+  const input = prompt(
+    `RustDesk ID for ${name}
+
+The ID RustDesk shows on that PC, or its LAN address for direct IP access. Saved only in this browser. Leave empty to remove it.`,
+    current ? RustDesk.display(current) : '',
+  );
+  if (input === null) return;
+  const ids = { ...state.rustDeskIds };
+  if (!input.trim()) {
+    delete ids[name];
+  } else {
+    const id = RustDesk.normalize(input);
+    if (!id) { toast('Not a RustDesk ID: letters, digits, dots, dashes or a colon only'); return; }
+    ids[name] = id;
+  }
+  state.rustDeskIds = ids;
+  Store.saveRustDeskIds(ids);
   render();
 }
 
@@ -428,6 +451,7 @@ function hostCard(h) {
   const label = h.wake.kind === 'timedOut' || h.wake.kind === 'failed' ? 'Retry' : 'Wake';
   const disabled = connected() ? '' : 'disabled';
   const menuOpen = state.menuFor === h.name;
+  const rd = state.rustDeskIds[h.name];
   let origin = 'Added by you · no IP on the board';
   if (h.watchOnly) origin = 'Watched by the board · no MAC to wake it';
   else if (h.reportsState) origin = h.manual ? 'Reported by the board · added by you' : 'Reported by the board';
@@ -448,6 +472,7 @@ function hostCard(h) {
         <button class="icon-btn" data-action="menu" data-name="${n}" aria-label="More for ${n}" aria-expanded="${menuOpen}">${icon('more')}</button>
         ${menuOpen ? `<div class="menu-list" role="menu">
           ${h.watchOnly ? '' : `<button role="menuitem" data-action="copy" data-name="${n}">Copy wake topic</button>`}
+          <button role="menuitem" data-action="rustdesk-id" data-name="${n}">${rd ? 'Change' : 'Add'} RustDesk ID…</button>
           ${h.manual ? `<button role="menuitem" data-action="remove" data-name="${n}">${h.reportsState ? 'Unpin (keep while the board reports it)' : 'Remove'}</button>` : ''}
           <div class="note">${origin}</div>
         </div>` : ''}
@@ -455,6 +480,10 @@ function hostCard(h) {
     </div>
     ${wakeSection(h)}
     ${h.lastWake && h.wake.kind === 'idle' ? `<div class="host-foot">Last woken ${Format.ago(state.now, h.lastWake.at)}${h.lastWake.s != null ? ` · online after ${Format.seconds(h.lastWake.s)}` : ''}</div>` : ''}
+    ${rd ? `<div class="host-remote">
+      <a class="btn ${online && !busy ? 'tonal' : 'outline'}" href="${esc(RustDesk.uri(rd))}" data-action="rustdesk" data-name="${n}">Open in RustDesk</a>
+      <span class="id">${esc(RustDesk.display(rd))}</span>
+    </div>` : ''}
   </article>`;
 }
 
@@ -671,6 +700,14 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'remove': state.menuFor = null; removeHost(name); break;
+    case 'rustdesk-id': state.menuFor = null; render(); editRustDeskId(name); break;
+    case 'rustdesk': {
+      // The link itself opens RustDesk; copy the ID too, for when nothing handles rustdesk://
+      // (RustDesk not installed, or iPhone).
+      const id = state.rustDeskIds[name];
+      try { await navigator.clipboard.writeText(id); toast('Opening RustDesk · ID copied'); } catch { /* the link still opens */ }
+      break;
+    }
     case 'add': openAddDialog(); break;
     case 'install': if (installPrompt) { installPrompt.prompt(); installPrompt = null; render(); } break;
     case 'hide-install': state.installHintDismissed = true; render(); break;
@@ -687,7 +724,7 @@ app.addEventListener('click', async (e) => {
         disconnect();
         await Store.forgetAll();
         savedLastWakes = {};
-        Object.assign(state, { profile: C.defaultProfile(), book: {}, board: { presence: 'unknown', since: null }, blocking: C.newBlocking(), stats: null, testReport: null, passwordLost: false, lastMessageAt: null });
+        Object.assign(state, { profile: C.defaultProfile(), book: {}, rustDeskIds: {}, board: { presence: 'unknown', since: null }, blocking: C.newBlocking(), stats: null, testReport: null, passwordLost: false, lastMessageAt: null });
         go('settings');
         toast('Saved settings erased');
       }
@@ -750,6 +787,7 @@ async function start() {
   state.remember = loaded.remember;
   state.passwordLost = loaded.passwordLost;
   savedLastWakes = Store.loadLastWakes();
+  state.rustDeskIds = Store.loadRustDeskIds();
   setBook(C.withManual({}, Store.loadManual()));
   state.view = location.hash === '#settings' ? 'settings' : 'home';
   applySetupFromUrl();

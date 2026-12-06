@@ -189,6 +189,9 @@ svg.i.sm { width: 18px; height: 18px; }
 .host-line.online { color: var(--online); }
 .host-body { margin: 12px 8px 0 62px; }
 .host-foot { margin: 10px 8px 0 62px; font-size: 13px; color: var(--on-surface-variant); }
+.host-remote { display: flex; align-items: center; gap: 10px; margin: 10px 8px 0 62px; min-width: 0; }
+.host-remote .id { font-size: 13px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.btn { text-decoration: none; }
 
 .progress { height: 4px; border-radius: 4px; background: color-mix(in srgb, var(--primary) 22%, transparent); overflow: hidden; margin: 8px 0 6px; }
 .progress > i { display: block; height: 100%; background: var(--primary); border-radius: 4px; transition: width .9s linear; }
