@@ -35,6 +35,27 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
   waiting, and also shows wakes started elsewhere (Home Assistant, another phone).
 - **Watch-only devices**: a NAS, printer or camera saved on the board without a MAC
   shows its online dot and **Watch only** instead of a Wake button (board firmware 0.6+).
+- **Forget** a PC you removed on the board: *⋮ → Forget…* deletes what the board last
+  published for it from the broker (removing it on the board leaves that behind), so it
+  stops showing up. Needs the phone login to be allowed to publish to `<prefix>/wol/+/state`
+  and `<prefix>/wol/+/result`; see [the optional rules](docs/SETUP.md#2-create-the-mqtt-broker).
+- **Open in RustDesk** (or another app): *⋮ → Add remote desktop…* on a PC (its RustDesk
+  ID, or its LAN address for direct IP access) adds an **Open in RustDesk** button to the
+  card, so you can wake the PC and connect from the same place. **Other app** takes any
+  app's name and link with `{id}` where the ID goes (e.g. `anydesk:{id}`). The ID stays on
+  the phone (or in the browser). If the `rustdesk://` link isn't handled, the Android app
+  copies the ID and opens RustDesk to paste it; the web app copies it too.
+- **PC agent** (optional, Windows and Linux; macOS experimental): a small service on the PC
+  ([`agent/`](agent/README.md)) adds **Sleep…** and **Shut down…** to its card and shows
+  whether its remote-desktop service is running. *On demand*, it keeps that service off
+  until you tap **Open**, then stops it again once nobody is connected. Its broker
+  password is encrypted on the PC. See [the setup guide](docs/SETUP.md#7-optional-the-pc-agent).
+
+  <p>
+    <img src="docs/screenshots/agent-cards.png" width="230" alt="PC cards with the agent: asleep, AnyDesk running, RustDesk off until you open it">
+    <img src="docs/screenshots/agent-menu.png" width="230" alt="The PC's menu with Remote desktop…, Sleep…, Shut down… and Forget…">
+    <img src="docs/screenshots/remote-dialog.png" width="230" alt="The Remote desktop dialog with Other app: AnyDesk and its link">
+  </p>
 - **Last wake** per PC ("Last woken yesterday · online after 41 s"), kept on the phone.
 - **Ad blocking** card: an on/off switch for the board's blocking (turning it off asks
   first) and its stats (queries blocked, blocklist size, devices), updated every minute.
@@ -52,6 +73,8 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
 ## Privacy and permissions
 
 - `INTERNET`, plus `CAMERA` only when you tap **Scan** to read the board's setup QR code.
+  The app also declares that it looks for the RustDesk app (`com.carriez.flutter_hbb`), only
+  to open it for **Open in RustDesk**.
   Frames are decoded on the phone with [ZXing](https://github.com/zxing/zxing) (Apache 2.0):
   no Google services, nothing uploaded. No analytics, no ads, no trackers, no background
   service: the app connects only while it is open and disconnects when you leave it.
@@ -91,12 +114,17 @@ In short:
 | `<prefix>/wol/<name>/set` | app → board | `1` (any payload wakes `<name>`; QoS 1, not retained); `cancel` stops waiting (firmware 0.6+, sent only after the board said `waking`) |
 | `<prefix>/wol/<name>/result` | board → app | firmware 0.6+, retained: `waking`, `online after 41 s`, `no answer after 3 min`, `cancelled`, `already online`, `watch only` (saved without a MAC: no Wake button)… |
 | `<prefix>/wol/<name>/state` | board → app | `online` / `offline` (retained; only PCs with an IP) |
+| `<prefix>/wol/<name>/state`, `…/result` | app → broker | empty, retained: only when you *Forget* a PC, to delete what the board left behind |
 | `<prefix>/status` | board → app | `online` / `offline` (retained, last will) |
 | `<prefix>/blocking` | board → app | `ON` / `OFF` (retained), ad blocking |
 | `<prefix>/blocking/set` | app → board | `ON` / `OFF` (QoS 1, not retained) |
 | `<prefix>/stats` | board → app | JSON every 60 s: `blocked`, `allowed`, `percent`, `domains`, `clients`; firmware 0.6+ adds `uptime` (s) and `restart` (reason) |
+| `<prefix>/pc/<name>/set` | app → PC agent | `sleep`, `shutdown`, `remote on`, `remote off` (QoS 1, not retained) |
+| `<prefix>/pc/<name>/agent` | PC agent → app | `online` / `sleeping` / `shutting down` / `offline` (retained, last will) |
+| `<prefix>/pc/<name>/remote` | PC agent → app | `running` / `stopped` / `missing` (retained): the remote-desktop service |
 
-The last three are optional: without them the app simply hides the ad-blocking card.
+The blocking and stats topics are optional: without them the app simply hides the
+ad-blocking card. The `pc/` topics are only used with the [PC agent](agent/README.md).
 
 ### Automation (Android)
 

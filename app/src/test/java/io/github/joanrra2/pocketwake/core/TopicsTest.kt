@@ -12,6 +12,8 @@ class TopicsTest {
         assertEquals("sinkhole/wol/+/state", Topics.stateFilter("sinkhole"))
         assertEquals("sinkhole/wol/OFFICE-PC/set", Topics.setTopic("sinkhole", "OFFICE-PC"))
         assertEquals("sinkhole/wol/OFFICE-PC/state", Topics.stateTopic("sinkhole", "OFFICE-PC"))
+        assertEquals("sinkhole/wol/OFFICE-PC/result", Topics.resultTopic("sinkhole", "OFFICE-PC"))
+        assertEquals("OFFICE-PC", Topics.hostFromResultTopic("sinkhole", Topics.resultTopic("sinkhole", "OFFICE-PC")))
     }
 
     @Test fun `extracts host names case-sensitively`() {

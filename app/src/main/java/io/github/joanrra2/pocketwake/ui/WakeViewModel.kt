@@ -12,6 +12,11 @@ import io.github.joanrra2.pocketwake.core.BoardResult
 import io.github.joanrra2.pocketwake.core.HostBook
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.Profile
+import io.github.joanrra2.pocketwake.core.AgentCommand
+import io.github.joanrra2.pocketwake.core.AgentInfo
+import io.github.joanrra2.pocketwake.core.AgentTopics
+import io.github.joanrra2.pocketwake.core.RemoteAccess
+import io.github.joanrra2.pocketwake.core.RemoteService
 import io.github.joanrra2.pocketwake.core.Topics
 import io.github.joanrra2.pocketwake.core.WakeStatus
 import io.github.joanrra2.pocketwake.data.SettingsRepository
@@ -55,6 +60,10 @@ data class UiState(
     val stats: BoardStats? = null,
     /** A PC to wake as soon as the broker connects (from a shortcut or another app). */
     val queuedWake: String? = null,
+    /** Remote-desktop access per PC name, saved on this phone only. */
+    val remote: Map<String, RemoteAccess> = emptyMap(),
+    /** What each PC's agent last said, by PC name (only PCs running the agent). */
+    val agents: Map<String, AgentInfo> = emptyMap(),
 )
 
 /**
@@ -71,13 +80,20 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
     private var sessionJob: Job? = null
     private var tickJob: Job? = null
     private var queuedJob: Job? = null
+    private var sweepJob: Job? = null
     private var foreground = false
     val shortcutToken: String get() = repo.shortcutToken()
 
     init {
         val profile = repo.loadProfile()
         val book = HostBook().withManual(repo.loadManualHosts()).withLastWakes(repo.loadLastWakes())
-        _ui.value = UiState(profile = profile, passwordLost = repo.passwordLost(), savedWithoutTls = repo.savedWithoutTls(), book = book)
+        _ui.value = UiState(
+            profile = profile,
+            passwordLost = repo.passwordLost(),
+            savedWithoutTls = repo.savedWithoutTls(),
+            book = book,
+            remote = repo.loadRemote(),
+        )
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
     }
 
@@ -111,6 +127,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
             clientId = repo.clientId(),
             filters = Topics.filters(prefix),
             onMessage = { onMessage(prefix, it) },
+            onConnected = { onBrokerConnected() },
         )
         session = s
         sessionJob = viewModelScope.launch {
@@ -119,7 +136,27 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
         s.start()
     }
 
+    /**
+     * Runs on the client's thread on every (re)connect, before subscribing. PCs deleted on
+     * the broker while the app was away send nothing, so after [SWEEP_AFTER_CONNECT_MS] the
+     * ones the retained messages didn't bring back are dropped.
+     */
+    private fun onBrokerConnected() {
+        _ui.update { it.copy(book = it.book.onConnected()) }
+        val s = session
+        sweepJob?.cancel()
+        sweepJob = viewModelScope.launch {
+            delay(SWEEP_AFTER_CONNECT_MS)
+            // Lost the connection meanwhile: the next connect starts over.
+            if (s != null && s === session && s.state.value is Connection.Connected) {
+                _ui.update { it.copy(book = it.book.dropUnseen()) }
+            }
+        }
+    }
+
     private fun disconnect() {
+        sweepJob?.cancel()
+        sweepJob = null
         sessionJob?.cancel()
         sessionJob = null
         session?.let { s -> viewModelScope.launch(Dispatchers.IO) { runCatching { s.stop() } } }
@@ -146,13 +183,27 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
                 return
             }
         }
+        AgentTopics.nameFromAgentTopic(prefix, m.topic)?.let { name ->
+            val presence = AgentTopics.parsePresence(m.payload)
+            _ui.update { s ->
+                val agents = if (presence == null) s.agents - name
+                else s.agents + (name to (s.agents[name] ?: AgentInfo()).copy(presence = presence))
+                s.copy(agents = agents, lastMessageAt = now)
+            }
+            return
+        }
+        AgentTopics.nameFromRemoteTopic(prefix, m.topic)?.let { name ->
+            val service = AgentTopics.parseRemote(m.payload)
+            _ui.update { s -> s.copy(agents = s.agents + (name to (s.agents[name] ?: AgentInfo()).copy(remote = service)), lastMessageAt = now) }
+            return
+        }
         Topics.hostFromResultTopic(prefix, m.topic)?.let { name ->
             val result = BoardResult.parse(m.payload)
             if (result == null) {
                 _ui.update { it.copy(book = it.book.onResultCleared(name), lastMessageAt = now) }
                 return
             }
-            _ui.update { it.copy(book = it.book.onResult(name, result, now, live = !m.retained), lastMessageAt = now) }
+            _ui.update { it.copy(book = it.book.onResult(name, result, now, live = !m.retained).seen(name), lastMessageAt = now) }
             if (result != BoardResult.Waking) persistLastWakes()
             return
         }
@@ -170,7 +221,10 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
             return
         }
         val name = Topics.hostFromStateTopic(prefix, m.topic) ?: return
-        _ui.update { it.copy(book = it.book.onState(name, presence, now, live = !m.retained), lastMessageAt = now) }
+        _ui.update {
+            val book = it.book.onState(name, presence, now, live = !m.retained)
+            it.copy(book = if (presence == Presence.CLEARED) book else book.seen(name), lastMessageAt = now)
+        }
     }
 
     // --- wake -------------------------------------------------------------------------
@@ -297,6 +351,79 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
         saveManual()
     }
 
+    /**
+     * Forgets a PC the board no longer has: deletes the retained state and result the board
+     * left for [name] on the broker (removing a PC on the board doesn't delete them), so it
+     * stops appearing here and everywhere else. A PC the board still has comes back the
+     * next time the board reports it.
+     *
+     * Confirmed by the empty state coming back from the broker, since a refused publish is
+     * still acknowledged (see [BrokerSession.clearRetained]). Returns the message to show.
+     */
+    suspend fun forgetHost(name: String): String {
+        val s = session ?: return "Not connected to the broker"
+        val prefix = _ui.value.profile.prefix
+        try {
+            withContext(Dispatchers.IO) {
+                // Result first: a "watch only" result left behind on its own would bring the
+                // card back on the next connect.
+                s.clearRetained(Topics.resultTopic(prefix, name))
+                s.clearRetained(Topics.stateTopic(prefix, name))
+            }
+        } catch (t: Throwable) {
+            return if (t is IllegalStateException) t.message ?: "Not connected" else "The broker didn't accept the request"
+        }
+        val gone = withTimeoutOrNull(FORGET_CONFIRM_MS) { ui.first { !it.book.fromBoard(name) } }
+        return if (gone != null) {
+            "Forgot $name"
+        } else {
+            "The broker kept $name. The phone login may not be allowed to publish to " +
+                "${Topics.stateTopic(prefix, "+")} (see the setup guide, step 2.5)."
+        }
+    }
+
+    /** Saves (null: removes) how to open a remote session to [name]. */
+    fun setRemote(name: String, access: RemoteAccess?) {
+        _ui.update { it.copy(remote = if (access == null) it.remote - name else it.remote + (name to access)) }
+        val map = _ui.value.remote
+        viewModelScope.launch(Dispatchers.IO) { repo.saveRemote(map) }
+    }
+
+    // --- PC agent ---------------------------------------------------------------------
+
+    /** Sends [cmd] to [name]'s agent. Returns the message to show. */
+    suspend fun sendToAgent(name: String, cmd: AgentCommand): String {
+        val s = session ?: return "Not connected to the broker"
+        return try {
+            withContext(Dispatchers.IO) { s.publish(AgentTopics.setTopic(_ui.value.profile.prefix, name), cmd.payload) }
+            when (cmd) {
+                AgentCommand.SLEEP -> "Asked $name to sleep"
+                AgentCommand.SHUTDOWN -> "Asked $name to shut down"
+                AgentCommand.REMOTE_ON -> "Starting remote desktop on $name"
+                AgentCommand.REMOTE_OFF -> "Stopping remote desktop on $name"
+            }
+        } catch (t: Throwable) {
+            if (t is IllegalStateException) t.message ?: "Not connected" else "The broker didn't accept the request"
+        }
+    }
+
+    /**
+     * Before opening a remote session: when [name]'s agent keeps the remote-desktop service
+     * off until asked ("on demand"), asks for it and waits until it runs. Returns null when
+     * the session can be opened, or the message to show.
+     */
+    suspend fun prepareRemote(name: String): String? {
+        if (_ui.value.agents[name]?.needsRemoteOn != true) return null
+        val s = session ?: return "Not connected to the broker"
+        try {
+            withContext(Dispatchers.IO) { s.publish(AgentTopics.setTopic(_ui.value.profile.prefix, name), AgentCommand.REMOTE_ON.payload) }
+        } catch (t: Throwable) {
+            return if (t is IllegalStateException) t.message ?: "Not connected" else "The broker didn't accept the request"
+        }
+        val running = withTimeoutOrNull(REMOTE_ON_WAIT_MS) { ui.first { it.agents[name]?.remote == RemoteService.RUNNING } }
+        return if (running != null) null else "$name didn't start its remote-desktop service. Check the agent's log on the PC."
+    }
+
     private fun saveManual() {
         val names = _ui.value.book.hosts.values.filter { it.manual }.map { it.name }
         viewModelScope.launch(Dispatchers.IO) { repo.saveManualHosts(names) }
@@ -317,6 +444,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
                 savedWithoutTls = false,
                 book = if (brokerChanged) it.book.forgetDiscovered() else it.book,
                 board = if (brokerChanged) BoardState() else it.board,
+                agents = if (brokerChanged) emptyMap() else it.agents,
                 blocking = if (brokerChanged) Blocking() else it.blocking,
                 stats = if (brokerChanged) null else it.stats,
                 testReport = null,
@@ -339,5 +467,8 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
     private companion object {
         const val QUEUE_TIMEOUT_MS = 30_000L
         const val STATES_WAIT_MS = 2_500L
+        const val FORGET_CONFIRM_MS = 5_000L
+        const val REMOTE_ON_WAIT_MS = 40_000L
+        const val SWEEP_AFTER_CONNECT_MS = 5_000L
     }
 }

@@ -44,10 +44,13 @@ export const Topics = {
   stats: (p) => `${p}/stats`,
 
   /** Everything the app reads. Wake and blocking topics are only written. */
-  filters: (p) => [`${p}/status`, `${p}/wol/+/state`, `${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`],
+  filters: (p) => [`${p}/status`, `${p}/wol/+/state`, `${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`, ...Topics.agentFilters(p)],
+
+  /** What PC agents publish (see Agent below). */
+  agentFilters: (p) => [`${p}/pc/+/agent`, `${p}/pc/+/remote`],
 
   /** Filters the app works without (older boards, or a login not allowed to read them). */
-  optionalFilters: (p) => [`${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`],
+  optionalFilters: (p) => [`${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`, ...Topics.agentFilters(p)],
 
   /** Host name from `<prefix>/wol/<name>/state`, or null. */
   hostFromState: (prefix, topic) => hostFrom(prefix, topic, '/state'),
@@ -530,3 +533,109 @@ export const Format = {
 
 /** 1, 2, 4, 8, 16, 30, 30... seconds. */
 export const backoffSeconds = (attempt) => Math.min(30, 2 ** Math.min(Math.max(attempt - 1, 0), 5));
+
+// --- remote desktop ---------------------------------------------------------------------
+// How to open a remote-desktop session to a PC, saved in this browser only: { id, app, link }.
+// RustDesk by default; any other app that takes a link works by giving its link with {id}
+// where the ID goes. Same rules as the Android app (core/RemoteDesktop.kt).
+
+const REMOTE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const SCHEME = /^([A-Za-z][A-Za-z0-9+.-]*):/;
+/** Schemes that run code or reach into the device instead of opening an app. */
+const BLOCKED_SCHEMES = ['javascript', 'vbscript', 'data', 'file', 'content', 'intent', 'blob', 'about'];
+
+export const Remote = {
+  RUSTDESK: 'RustDesk',
+  RUSTDESK_LINK: 'rustdesk://{id}',
+
+  /** The ID without spaces ("123 456 789" → "123456789"), or null when it isn't one. */
+  normalizeId(input) {
+    const id = String(input ?? '').replace(/\s+/g, '');
+    return REMOTE_ID.test(id) ? id : null;
+  },
+  /** A RustDesk entry, or another app's when app and link are given. */
+  access: (id, app = 'RustDesk', link = 'rustdesk://{id}') => ({ id, app, link }),
+  isRustDesk: (r) => r.link === Remote.RUSTDESK_LINK,
+  /** The ID can't change the link: it only has characters that are safe in any URI. */
+  uri: (r) => r.link.replaceAll('{id}', r.id),
+
+  /** Error for another app's link, or null when it can be used. */
+  linkError(link) {
+    const l = String(link ?? '').trim();
+    const scheme = SCHEME.exec(l)?.[1]?.toLowerCase();
+    if (!l) return "Enter the app's link, e.g. anydesk:{id}";
+    if (!l.includes('{id}')) return 'Put {id} where the ID goes';
+    if (/\s/.test(l)) return 'No spaces';
+    if (l.length > 200) return 'At most 200 characters';
+    if (!scheme) return "Start with the app's scheme, e.g. anydesk:";
+    if (BLOCKED_SCHEMES.includes(scheme)) return `${scheme}: links can't be used`;
+    return null;
+  },
+  appError(app) {
+    const a = String(app ?? '');
+    if (!a.trim()) return "Enter the app's name";
+    if (a.length > 32) return 'At most 32 characters';
+    return null;
+  },
+  /** A stored entry checked again (storage can be edited by hand), or null. */
+  fromStored(v) {
+    if (typeof v === 'string') { // RustDesk-only IDs saved by older versions
+      const id = Remote.normalizeId(v);
+      return id ? Remote.access(id) : null;
+    }
+    if (!v || typeof v !== 'object') return null;
+    const id = Remote.normalizeId(v.id);
+    if (!id) return null;
+    if (v.link === undefined || v.link === Remote.RUSTDESK_LINK) return Remote.access(id);
+    if (Remote.linkError(v.link) || Remote.appError(v.app)) return null;
+    return Remote.access(id, String(v.app).trim(), String(v.link).trim());
+  },
+  /** Numeric IDs in groups of three, like RustDesk and AnyDesk show them; others unchanged. */
+  display: (id) => (/^\d+$/.test(id) ? id.replace(/\B(?=(\d{3})+$)/g, ' ') : id),
+};
+
+// --- PC agent -----------------------------------------------------------------------------
+// The optional Pocket Wake agent on a PC (agent/ in this repository), named after the PC on
+// the board. Same as the Android app (core/Agent.kt):
+//   <prefix>/pc/<name>/set      app → agent: sleep, shutdown, remote on, remote off
+//   <prefix>/pc/<name>/agent    online / sleeping / shutting down / offline (retained, last will)
+//   <prefix>/pc/<name>/remote   running / stopped / missing (retained): the remote-desktop service
+
+/** How long Open waits for an "on demand" agent to start the remote-desktop service. */
+export const REMOTE_ON_WAIT_MS = 40_000;
+
+export const Agent = {
+  set: (p, name) => `${p}/pc/${name}/set`,
+  nameFromAgent: (prefix, topic) => pcFrom(prefix, topic, '/agent'),
+  nameFromRemote: (prefix, topic) => pcFrom(prefix, topic, '/remote'),
+
+  /** 'online' | 'sleeping' | 'shutting down' | 'offline', or null (cleared or unknown). */
+  parsePresence(payload) {
+    const v = String(payload ?? '').trim().toLowerCase();
+    return ['online', 'sleeping', 'shutting down', 'offline'].includes(v) ? v : null;
+  },
+  /** 'running' | 'stopped' | 'missing', or null. */
+  parseRemote(payload) {
+    const v = String(payload ?? '').trim().toLowerCase();
+    return ['running', 'stopped', 'missing'].includes(v) ? v : null;
+  },
+
+  online: (info) => info?.presence === 'online',
+  /** "On demand": the service is off until asked for, so Open asks the agent first. */
+  needsRemoteOn: (info) => info?.presence === 'online' && info?.remote === 'stopped',
+
+  /** "Agent online · RustDesk running", for the PC's card. */
+  describe(info, app) {
+    const agent = { online: 'Agent online', sleeping: 'Asleep (agent)', 'shutting down': 'Shut down (agent)' }[info?.presence] ?? 'Agent offline';
+    if (info?.presence !== 'online') return agent;
+    const service = { running: ` · ${app} running`, stopped: ` · ${app} off until you open it`, missing: ` · ${app} service not found` }[info.remote] ?? '';
+    return agent + service;
+  },
+};
+
+function pcFrom(prefix, topic, tail) {
+  const head = `${prefix}/pc/`;
+  if (!topic.startsWith(head) || !topic.endsWith(tail) || topic.length <= head.length + tail.length) return null;
+  const name = topic.slice(head.length, topic.length - tail.length);
+  return name.includes('/') ? null : name;
+}

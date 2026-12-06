@@ -5,6 +5,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,6 +40,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,11 +75,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.joanrra2.pocketwake.core.Format
 import io.github.joanrra2.pocketwake.core.Host
 import io.github.joanrra2.pocketwake.core.Presence
+import io.github.joanrra2.pocketwake.core.AgentCommand
+import io.github.joanrra2.pocketwake.core.AgentInfo
+import io.github.joanrra2.pocketwake.core.AgentTopics
+import io.github.joanrra2.pocketwake.core.RemoteAccess
+import io.github.joanrra2.pocketwake.core.RemoteDesktop
 import io.github.joanrra2.pocketwake.core.Topics
 import io.github.joanrra2.pocketwake.core.WAKE_TIMEOUT_MS
 import io.github.joanrra2.pocketwake.core.WakeStatus
@@ -104,9 +113,18 @@ fun HomeScreen(
     onCancelQueuedWake: () -> Unit = {},
     onPin: (String) -> Boolean = { false },
     onCancelWake: (String) -> Unit = {},
+    /** Deletes a PC's retained topics on the broker; returns the message to show. */
+    onForgetHost: suspend (String) -> String = { "" },
+    /** Saves (null: removes) how to open a remote session to a PC. */
+    onSetRemote: (String, RemoteAccess?) -> Unit = { _, _ -> },
+    /** Sends a command to a PC's agent; returns the message to show. */
+    onAgentCommand: suspend (String, AgentCommand) -> String = { _, _ -> "" },
+    /** Asks an "on demand" agent to start the remote-desktop service; null when ready. */
+    onPrepareRemote: suspend (String) -> String? = { null },
 ) {
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
+    val screenScope = rememberCoroutineScope()
     var adding by rememberSaveable { mutableStateOf(false) }
     val configured = ui.profile.isConfigured
     val hosts = ui.book.sorted
@@ -201,6 +219,13 @@ fun HomeScreen(
                     onCancel = { onCancelWake(host.name) },
                     onRemove = { onRemoveHost(host.name) },
                     onPin = { onPin(host.name) },
+                    // The screen's scope: the card leaves the list once the broker confirms.
+                    onForget = { screenScope.launch { snackbar.showSnackbar(onForgetHost(host.name)) } },
+                    remote = ui.remote[host.name],
+                    agent = ui.agents[host.name],
+                    onSetRemote = { onSetRemote(host.name, it) },
+                    onAgentCommand = { cmd -> screenScope.launch { snackbar.showSnackbar(onAgentCommand(host.name, cmd)) } },
+                    onPrepareRemote = { onPrepareRemote(host.name) },
                     snackbar = snackbar,
                 )
             }
@@ -420,6 +445,12 @@ private fun HostCard(
     onCancel: () -> Unit,
     onRemove: () -> Unit,
     onPin: () -> Boolean,
+    onForget: () -> Unit,
+    remote: RemoteAccess?,
+    agent: AgentInfo?,
+    onSetRemote: (RemoteAccess?) -> Unit,
+    onAgentCommand: (AgentCommand) -> Unit,
+    onPrepareRemote: suspend () -> String?,
     snackbar: SnackbarHostState,
 ) {
     val status = LocalStatusColors.current
@@ -428,6 +459,10 @@ private fun HostCard(
     val context = LocalContext.current
     val canPin = remember { WakeShortcuts.canPin(context) }
     var menu by remember { mutableStateOf(false) }
+    var confirmForget by remember { mutableStateOf(false) }
+    var editRemote by remember { mutableStateOf(false) }
+    var confirmAgent by remember { mutableStateOf<AgentCommand?>(null) }
+    var startingRemote by remember { mutableStateOf(false) }
     val busy = host.wake.isBusy
     val online = host.presence == Presence.ONLINE
 
@@ -509,10 +544,33 @@ private fun HostCard(
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text(if (remote == null) "Add remote desktop…" else "Remote desktop…") },
+                            onClick = { menu = false; editRemote = true },
+                        )
+                        if (agent?.online == true) {
+                            DropdownMenuItem(
+                                text = { Text("Sleep…") },
+                                onClick = { menu = false; confirmAgent = AgentCommand.SLEEP },
+                                enabled = connected,
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Shut down…") },
+                                onClick = { menu = false; confirmAgent = AgentCommand.SHUTDOWN },
+                                enabled = connected,
+                            )
+                        }
                         if (host.manual) {
                             DropdownMenuItem(
                                 text = { Text(if (host.reportsState) "Unpin (keep while the board reports it)" else "Remove") },
                                 onClick = { menu = false; onRemove() },
+                            )
+                        }
+                        if (host.reportsState || host.watchOnly) {
+                            DropdownMenuItem(
+                                text = { Text("Forget…") },
+                                onClick = { menu = false; confirmForget = true },
+                                enabled = connected,
                             )
                         }
                         DropdownMenuItem(
@@ -543,7 +601,93 @@ private fun HostCard(
                     modifier = Modifier.padding(start = 62.dp),
                 )
             }
+            agent?.let { a ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    AgentTopics.describe(a, remote?.app ?: "Remote desktop"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 62.dp),
+                )
+            }
+            if (remote != null) {
+                Row(
+                    Modifier.padding(start = 62.dp, end = 8.dp, top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val open: () -> Unit = {
+                        startingRemote = true
+                        scope.launch {
+                            // "On demand" agents start the service first; otherwise this opens at once.
+                            val problem = try { onPrepareRemote() } finally { startingRemote = false }
+                            val msg = problem ?: openRemote(context, remote)
+                            if (msg != null) snackbar.showSnackbar(msg)
+                        }
+                    }
+                    val label = if (startingRemote) "Starting ${remote.app}…" else "Open in ${remote.app}"
+                    // Stronger once the PC is up: that's when a session can start.
+                    if (online && !busy) {
+                        FilledTonalButton(onClick = open, enabled = !startingRemote) { Text(label) }
+                    } else {
+                        OutlinedButton(onClick = open, enabled = !startingRemote) { Text(label) }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        RemoteDesktop.display(remote.id),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
+    }
+    if (editRemote) {
+        RemoteDialog(
+            pcName = host.name,
+            current = remote,
+            onSave = { onSetRemote(it); editRemote = false },
+            onDismiss = { editRemote = false },
+        )
+    }
+    confirmAgent?.let { cmd ->
+        val sleep = cmd == AgentCommand.SLEEP
+        AlertDialog(
+            onDismissRequest = { confirmAgent = null },
+            title = { Text(if (sleep) "Put ${host.name} to sleep?" else "Shut down ${host.name}?") },
+            text = {
+                Text(
+                    if (sleep) "Anyone using it loses their session. Wake it again from here."
+                    else "Anyone using it loses unsaved work. Wake it again from here (Wake-on-LAN must work from shutdown)."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmAgent = null; onAgentCommand(cmd) }) { Text(if (sleep) "Sleep" else "Shut down") }
+            },
+            dismissButton = { TextButton(onClick = { confirmAgent = null }) { Text("Cancel") } },
+        )
+    }
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("Forget ${host.name}?") },
+            text = {
+                Text(
+                    "Deletes what the board last published for this PC from your MQTT broker, so it " +
+                        "disappears here and from anything else that reads it. Use it for PCs you " +
+                        "removed on the board.\n\nIf the board still has this PC, it comes back the " +
+                        "next time the board reports it."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmForget = false
+                    onForget()
+                }) { Text("Forget") }
+            },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -790,6 +934,90 @@ private fun AddHostDialog(existing: Set<String>, onDismiss: () -> Unit, onAdd: (
             }
         },
         confirmButton = { TextButton(onClick = { onAdd(name) }, enabled = error == null) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+internal fun RemoteDialog(
+    pcName: String,
+    current: RemoteAccess?,
+    onSave: (RemoteAccess?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var rustDesk by rememberSaveable { mutableStateOf(current?.isRustDesk ?: true) }
+    var id by rememberSaveable { mutableStateOf(current?.id?.let(RemoteDesktop::display) ?: "") }
+    var app by rememberSaveable { mutableStateOf(current?.takeIf { !it.isRustDesk }?.app ?: "") }
+    var link by rememberSaveable { mutableStateOf(current?.takeIf { !it.isRustDesk }?.link ?: "") }
+    val idError = RemoteDesktop.idError(id)
+    val appError = if (rustDesk || app.isEmpty()) null else RemoteDesktop.appError(app)
+    val linkError = if (rustDesk || link.isEmpty()) null else RemoteDesktop.linkError(link)
+    val access = RemoteDesktop.normalizeId(id)?.let { n ->
+        when {
+            rustDesk -> RemoteAccess(n)
+            RemoteDesktop.appError(app) == null && RemoteDesktop.linkError(link) == null -> RemoteAccess(n, app.trim(), link.trim())
+            else -> null
+        }
+    }
+    val removing = id.isBlank() && current != null
+    val fieldOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Remote desktop for $pcName") },
+        text = {
+            // Scrolls: with Other app the fields don't fit on small screens or with the keyboard up.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "The card gets an Open button for this PC. Saved only on this phone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = rustDesk, onClick = { rustDesk = true }, label = { Text("RustDesk") })
+                    FilterChip(selected = !rustDesk, onClick = { rustDesk = false }, label = { Text("Other app") })
+                }
+                if (!rustDesk) {
+                    OutlinedTextField(
+                        value = app,
+                        onValueChange = { app = it.take(40) },
+                        label = { Text("App name") },
+                        placeholder = { Text("AnyDesk") },
+                        singleLine = true,
+                        isError = appError != null,
+                        supportingText = appError?.let { { Text(it) } },
+                        keyboardOptions = fieldOptions.copy(capitalization = KeyboardCapitalization.Words),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = link,
+                        onValueChange = { link = it.take(220) },
+                        label = { Text("Link") },
+                        placeholder = { Text("anydesk:{id}") },
+                        singleLine = true,
+                        isError = linkError != null,
+                        supportingText = { Text(linkError ?: "The app's link, with {id} where the ID goes") },
+                        keyboardOptions = fieldOptions.copy(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedTextField(
+                    value = id,
+                    onValueChange = { id = it.take(80) },
+                    label = { Text(if (rustDesk) "RustDesk ID" else "ID") },
+                    placeholder = { Text("123 456 789") },
+                    singleLine = true,
+                    isError = idError != null,
+                    supportingText = { Text(idError ?: "As the app shows it on that PC, or its LAN address") },
+                    keyboardOptions = fieldOptions.copy(imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(if (removing) null else access) }, enabled = removing || access != null) {
+                Text(if (removing) "Remove" else "Save")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

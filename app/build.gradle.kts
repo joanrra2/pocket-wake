@@ -112,11 +112,11 @@ dependencies {
     testImplementation(libs.roborazzi.compose)
 }
 
-// Screenshot tests need Robolectric (a large download); run them only when recording
+// Screenshot tests (every *ScreenshotTest class) need Robolectric (a large download); run them only when recording
 // them with ./gradlew recordRoborazziDebug.
 val recordingScreenshots = gradle.startParameter.taskNames.any { "Roborazzi" in it }
 tasks.withType<Test>().configureEach {
-    if (!recordingScreenshots) exclude("**/ScreenshotTest*")
+    if (!recordingScreenshots) exclude("**/*ScreenshotTest*")
 }
 
 roborazzi {

@@ -31,10 +31,129 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+  agent:
+    name: PC agent tests and builds
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: agent/global.json
+
+      - name: Tests
+        run: dotnet test test/PocketWake.Agent.Tests
+
+      # Tag builds carry the tag's version (pocketwake-agent --version, the file properties).
+      - name: Publish (Windows x64, Linux x64 and arm64)
+        run: |
+          ver=""
+          case "$GITHUB_REF" in refs/tags/v*) ver="-p:Version=${GITHUB_REF_NAME#v}" ;; esac
+          for rid in win-x64 linux-x64 linux-arm64; do
+            dotnet publish src/PocketWake.Agent -c Release -r "$rid" -o "publish/$rid" $ver
+          done
+
+      # What goes on the release: the program, its installer and INSTALL.txt per platform.
+      - name: Packages
+        run: |
+          tag="${GITHUB_REF_NAME}"; case "$GITHUB_REF" in refs/tags/v*) ;; *) tag="dev" ;; esac
+          mkdir -p pkg
+          w="pocket-wake-agent-$tag-windows-x64"
+          mkdir "$w" && cp publish/win-x64/pocketwake-agent.exe install/install-windows.ps1 install/INSTALL.txt "$w/"
+          (cd "$w" && zip -q "../pkg/$w.zip" *)
+          for arch in x64 arm64; do
+            l="pocket-wake-agent-$tag-linux-$arch"
+            mkdir "$l" && cp "publish/linux-$arch/pocketwake-agent" install/install-linux.sh install/pocketwake-agent.service install/INSTALL.txt "$l/"
+            chmod 755 "$l/pocketwake-agent" "$l/install-linux.sh"
+            tar -czf "pkg/$l.tar.gz" "$l"
+          done
+          ls -l pkg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pocket-wake-agent-pkg-linux-windows
+          path: agent/pkg/*
+          if-no-files-found: error
+
+  agent-macos:
+    name: PC agent on macOS (experimental)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: agent/global.json
+
+      - name: Tests (with the ones that read macOS itself)
+        run: dotnet test test/PocketWake.Agent.Tests
+
+      - name: Publish (Apple Silicon and Intel)
+        run: |
+          ver=""
+          case "$GITHUB_REF" in refs/tags/v*) ver="-p:Version=${GITHUB_REF_NAME#v}" ;; esac
+          for rid in osx-arm64 osx-x64; do
+            dotnet publish src/PocketWake.Agent -c Release -r "$rid" -o "publish/$rid" $ver
+          done
+
+      # The parts no Mac at hand has tried: the System keychain, and launchd's start/stop.
+      - name: Check a config and move its password into the System keychain
+        run: |
+          bin="publish/osx-$(uname -m | sed 's/x86_64/x64/')/pocketwake-agent"
+          cfg="$RUNNER_TEMP/agent.json"
+          cat > "$cfg" <<'EOF'
+          { "name": "CI-MAC", "broker": { "host": "broker.example.com", "username": "ci-mac-agent", "password": "ci \"quoted\" \\ s3cret" } }
+          EOF
+          chmod 600 "$cfg"
+          "$bin" --check --config "$cfg" | tee /dev/stderr | grep -q "password in plain text"
+          sudo "$bin" --protect --config "$cfg"
+          sudo "$bin" --check --config "$cfg" | tee /dev/stderr | grep -q "password in the System keychain"
+          sudo grep -q '"password": ""' "$cfg"
+          got=$(sudo security find-generic-password -s PocketWake.Agent -a broker-password -w /Library/Keychains/System.keychain)
+          [ "$got" = 'ci "quoted" \ s3cret' ] || { echo "::error::keychain holds [$got]"; exit 1; }
+          sudo security delete-generic-password -s PocketWake.Agent -a broker-password /Library/Keychains/System.keychain > /dev/null
+
+      - name: Start and stop a launchd daemon (as root)
+        run: sudo env "PATH=$PATH" POCKETWAKE_LAUNCHD_TEST=1 dotnet test test/PocketWake.Agent.Tests --filter "FullyQualifiedName~launchd" --no-build
+
+      - name: Packages
+        run: |
+          tag="${GITHUB_REF_NAME}"; case "$GITHUB_REF" in refs/tags/v*) ;; *) tag="dev" ;; esac
+          mkdir -p pkg
+          for arch in arm64 x64; do
+            m="pocket-wake-agent-$tag-macos-$arch"
+            mkdir "$m" && cp "publish/osx-$arch/pocketwake-agent" install/install-macos.sh install/io.github.joanrra2.pocketwake-agent.plist install/INSTALL.txt "$m/"
+            chmod 755 "$m/pocketwake-agent" "$m/install-macos.sh"
+            tar -czf "pkg/$m.tar.gz" "$m"
+          done
+          ls -l pkg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pocket-wake-agent-pkg-macos
+          path: agent/pkg/*
+          if-no-files-found: error
+
+  web:
+    name: Web app tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Tests
+        working-directory: web
+        run: node --test
+
   release:
-    name: Signed release APK and app bundle
+    name: Signed release APK and app bundle, agent packages
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: debug
+    needs: [debug, agent, agent-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub release
@@ -95,15 +214,24 @@ jobs:
           path: pocket-wake-${{ github.ref_name }}.aab
           if-no-files-found: error
 
+      # The PC agent for Windows, Linux and macOS, built by the agent jobs.
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pocket-wake-agent-pkg-*
+          path: agent-pkg
+          merge-multiple: true
+
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          (cd agent-pkg && ls && sha256sum pocket-wake-agent-* > "pocket-wake-agent-${GITHUB_REF_NAME}.sha256")
           # Tags with a suffix (v0.1.0-beta.1, v0.2.0-rc.1) are pre-releases.
           pre=""
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" \
             "pocket-wake-${GITHUB_REF_NAME}.apk" "pocket-wake-${GITHUB_REF_NAME}.apk.sha256" \
+            agent-pkg/pocket-wake-agent-* \
             --title "Pocket Wake ${GITHUB_REF_NAME}" --generate-notes $pre
 
       - name: Remove keystore

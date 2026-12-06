@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#1b1c1c">
+  <title>Open in RustDesk with the agent on demand</title>
+  <desc>Tapping Open sends "remote on" through the broker to the agent, which starts the RustDesk service, waits readySeconds, reports "running", and the phone opens the session. After idleMinutes with no session the agent stops the service and reports "stopped".</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3f4948"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="600" rx="16" fill="#f4fbfa"/>
+
+  <!-- lanes -->
+  <g text-anchor="middle" font-weight="600">
+    <rect x="70" y="24" width="160" height="52" rx="12" fill="#006a6a"/>
+    <text x="150" y="56" fill="#fff">Phone (app)</text>
+    <rect x="320" y="24" width="160" height="52" rx="12" fill="#dae5e4"/>
+    <text x="400" y="56">MQTT broker</text>
+    <rect x="570" y="24" width="160" height="52" rx="12" fill="#2e4a6b"/>
+    <text x="650" y="56" fill="#fff">Agent (on the PC)</text>
+    <rect x="800" y="24" width="160" height="52" rx="12" fill="#c75b12"/>
+    <text x="880" y="56" fill="#fff">RustDesk service</text>
+  </g>
+  <g stroke="#9aa5a4" stroke-width="1.5" stroke-dasharray="5 5">
+    <line x1="150" y1="76" x2="150" y2="580"/>
+    <line x1="400" y1="76" x2="400" y2="580"/>
+    <line x1="650" y1="76" x2="650" y2="580"/>
+    <line x1="880" y1="76" x2="880" y2="580"/>
+  </g>
+
+  <g stroke="#3f4948" stroke-width="2" fill="none">
+    <!-- 1 remote on -->
+    <line x1="150" y1="130" x2="396" y2="130" marker-end="url(#a)"/>
+    <line x1="400" y1="130" x2="646" y2="130" marker-end="url(#a)"/>
+    <!-- 2 start -->
+    <line x1="650" y1="180" x2="876" y2="180" marker-end="url(#a)"/>
+    <!-- 4 running -->
+    <line x1="650" y1="300" x2="404" y2="300" marker-end="url(#a)"/>
+    <line x1="400" y1="300" x2="154" y2="300" marker-end="url(#a)"/>
+    <!-- 5 session -->
+    <line x1="150" y1="355" x2="876" y2="355" stroke="#c75b12" stroke-dasharray="8 6" marker-end="url(#a)"/>
+    <!-- 7 stop -->
+    <line x1="650" y1="500" x2="876" y2="500" marker-end="url(#a)"/>
+    <!-- 8 stopped -->
+    <line x1="650" y1="550" x2="404" y2="550" marker-end="url(#a)"/>
+    <line x1="400" y1="550" x2="154" y2="550" marker-end="url(#a)"/>
+  </g>
+  <g fill="#3f4948">
+    <circle cx="400" cy="130" r="4"/><circle cx="400" cy="300" r="4"/><circle cx="400" cy="550" r="4"/>
+  </g>
+
+  <!-- labels (the halo hides the lifelines behind them) -->
+  <g text-anchor="middle" stroke="#f4fbfa" stroke-width="7" stroke-linejoin="round" paint-order="stroke">
+    <text x="400" y="120"><tspan font-weight="600">Open</tspan> tapped → <tspan font-family="Consolas, Menlo, monospace">pc/OFFICE-PC/set</tspan>  <tspan font-family="Consolas, Menlo, monospace" font-weight="600">remote on</tspan></text>
+    <text x="400" y="152" font-size="13" fill="#5b6463">button: "Starting RustDesk…"</text>
+    <text x="765" y="170">starts the service</text>
+
+    <rect x="530" y="210" width="240" height="56" rx="10" fill="#e3ebf5" stroke="#2e4a6b" stroke-width="1"/>
+    <text x="650" y="234" font-weight="600" stroke="#e3ebf5">waits readySeconds</text>
+    <text x="650" y="254" font-size="13" fill="#3f4948" stroke="#e3ebf5">15 s for RustDesk to come online</text>
+
+    <text x="400" y="290"><tspan font-family="Consolas, Menlo, monospace">pc/OFFICE-PC/remote</tspan>  <tspan font-family="Consolas, Menlo, monospace" font-weight="600">running</tspan></text>
+    <text x="515" y="345" fill="#8f3e08">app opens <tspan font-family="Consolas, Menlo, monospace">rustdesk://&lt;ID&gt;</tspan> → remote session</text>
+    <text x="515" y="376" font-size="13" fill="#5b6463">(through RustDesk's own servers, not the broker)</text>
+
+    <rect x="530" y="400" width="240" height="56" rx="10" fill="#e3ebf5" stroke="#2e4a6b" stroke-width="1"/>
+    <text x="650" y="424" font-weight="600" stroke="#e3ebf5">session open: keeps it running</text>
+    <text x="650" y="444" font-size="13" fill="#3f4948" stroke="#e3ebf5">checked every 30 s</text>
+
+    <text x="765" y="480" font-size="14">after idleMinutes (30)</text>
+    <text x="765" y="522" font-size="14">with no session: stops it</text>
+
+    <text x="400" y="540"><tspan font-family="Consolas, Menlo, monospace">pc/OFFICE-PC/remote</tspan>  <tspan font-family="Consolas, Menlo, monospace" font-weight="600">stopped</tspan></text>
+    <text x="400" y="572" font-size="13" fill="#5b6463">card: "RustDesk off until you open it"</text>
+  </g>
+</svg>

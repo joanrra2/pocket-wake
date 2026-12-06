@@ -1,0 +1,5 @@
+bin/
+obj/
+publish/
+# A real config holds the agent's broker password.
+agent.json

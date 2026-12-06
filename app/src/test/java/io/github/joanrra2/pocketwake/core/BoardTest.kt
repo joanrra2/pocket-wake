@@ -120,7 +120,8 @@ class BoardTest {
         assertEquals("sinkhole/blocking/set", Topics.blockingSetTopic("sinkhole"))
         assertEquals("home/sinkhole/stats", Topics.statsTopic("home/sinkhole"))
         assertEquals(
-            listOf("sinkhole/status", "sinkhole/wol/+/state", "sinkhole/blocking", "sinkhole/stats", "sinkhole/wol/+/result"),
+            listOf("sinkhole/status", "sinkhole/wol/+/state", "sinkhole/blocking", "sinkhole/stats", "sinkhole/wol/+/result",
+                "sinkhole/pc/+/agent", "sinkhole/pc/+/remote"),
             Topics.filters("sinkhole"),
         )
     }

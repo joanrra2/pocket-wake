@@ -45,16 +45,24 @@ object Topics {
     fun stateTopic(prefix: String, name: String) = "$prefix/wol/$name/state"
     fun setTopic(prefix: String, name: String) = "$prefix/wol/$name/set"
     fun resultFilter(prefix: String) = "$prefix/wol/+/result"
+    fun resultTopic(prefix: String, name: String) = "$prefix/wol/$name/result"
     fun blockingTopic(prefix: String) = "$prefix/blocking"
     fun blockingSetTopic(prefix: String) = "$prefix/blocking/set"
     fun statsTopic(prefix: String) = "$prefix/stats"
 
-    /** Everything the app reads. Wake and blocking topics are only written. */
+    /**
+     * Everything the app reads. Wake and blocking topics are only written, and so are the
+     * state and result topics when the user forgets a PC (an empty retained message).
+     */
     fun filters(prefix: String) =
-        listOf(statusTopic(prefix), stateFilter(prefix), blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix))
+        listOf(statusTopic(prefix), stateFilter(prefix), blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix)) +
+            agentFilters(prefix)
 
-    /** Filters the app works without (older boards, or a login not allowed to read them). */
-    fun optionalFilters(prefix: String) = listOf(blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix))
+    /** The PC agents' topics (see [AgentTopics]): optional, only PCs running the agent use them. */
+    fun agentFilters(prefix: String) = listOf(AgentTopics.agentFilter(prefix), AgentTopics.remoteFilter(prefix))
+
+    /** Filters the app works without (older boards, no PC agent, or a login not allowed to read them). */
+    fun optionalFilters(prefix: String) = listOf(blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix)) + agentFilters(prefix)
 
     /** Host name from `<prefix>/wol/<name>/state`, or null when [topic] is something else. */
     fun hostFromStateTopic(prefix: String, topic: String): String? = hostFrom(prefix, topic, "/state")

@@ -55,6 +55,38 @@
   </form>
 </dialog>
 
+<dialog id="remote-dialog" aria-labelledby="remote-title">
+  <form id="remote-form" method="dialog" novalidate>
+    <h2 id="remote-title">Remote desktop</h2>
+    <p class="muted">The card gets an Open button for this PC. Saved only in this browser.</p>
+    <div class="choice" role="radiogroup" aria-label="App">
+      <label><input type="radio" name="provider" value="rustdesk" checked> RustDesk</label>
+      <label><input type="radio" name="provider" value="other"> Other app</label>
+    </div>
+    <div id="remote-other" hidden>
+      <label class="field">
+        <span class="field-label">App name</span>
+        <input name="app" autocomplete="off" spellcheck="false" placeholder="AnyDesk" maxlength="40">
+        <span class="field-help" data-default="Shown on the button">Shown on the button</span>
+      </label>
+      <label class="field">
+        <span class="field-label">Link</span>
+        <input name="link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="anydesk:{id}" maxlength="220">
+        <span class="field-help" data-default="The app's link, with {id} where the ID goes">The app's link, with {id} where the ID goes</span>
+      </label>
+    </div>
+    <label class="field">
+      <span class="field-label" id="remote-id-label">RustDesk ID</span>
+      <input name="id" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="123 456 789" maxlength="80">
+      <span class="field-help" data-default="As the app shows it on that PC, or its LAN address. Empty removes it.">As the app shows it on that PC, or its LAN address. Empty removes it.</span>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn text" data-action="remote-cancel">Cancel</button>
+      <button type="submit" class="btn text" id="remote-ok">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

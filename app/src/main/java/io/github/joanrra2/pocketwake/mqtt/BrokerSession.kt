@@ -82,6 +82,8 @@ class BrokerSession(
     private val filters: List<String>,
     private val onMessage: (Message) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Every (re)connect, before subscribing, so it runs before any retained message arrives. */
+    private val onConnected: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<Connection>(Connection.Idle)
     val state: StateFlow<Connection> = _state.asStateFlow()
@@ -91,6 +93,7 @@ class BrokerSession(
     private val client: Mqtt3AsyncClient = buildClient(profile, clientId)
         .addConnectedListener {
             _state.value = Connection.Connected(clock())
+            onConnected()
             subscribeAll()
         }
         .addDisconnectedListener { ctx ->
@@ -137,14 +140,26 @@ class BrokerSession(
     }
 
     /** Publishes a non-retained QoS 1 message and waits for the broker's acknowledgement. */
-    suspend fun publish(topic: String, payload: String) {
+    suspend fun publish(topic: String, payload: String) = send(topic, payload.toByteArray(), retain = false)
+
+    /**
+     * Deletes the retained message on [topic] (an empty retained publish, QoS 1). The broker
+     * also passes the empty message to current subscribers, this session included.
+     *
+     * The acknowledgement doesn't prove the delete: on MQTT 3.1.1 a broker whose access
+     * rules refuse the publish (EMQX by default) still acknowledges it and drops it. Watch
+     * for the empty message to come back instead.
+     */
+    suspend fun clearRetained(topic: String) = send(topic, ByteArray(0), retain = true)
+
+    private suspend fun send(topic: String, payload: ByteArray, retain: Boolean) {
         check(_state.value is Connection.Connected) { "Not connected to the broker" }
         withTimeout(10_000) {
             client.publishWith()
                 .topic(topic)
-                .payload(payload.toByteArray())
+                .payload(payload)
                 .qos(MqttQos.AT_LEAST_ONCE)
-                .retain(false)
+                .retain(retain)
                 .send()
                 .await()
         }

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.core.content.edit
 import io.github.joanrra2.pocketwake.core.LastWake
 import io.github.joanrra2.pocketwake.core.Profile
+import io.github.joanrra2.pocketwake.core.RemoteAccess
+import io.github.joanrra2.pocketwake.core.RemoteDesktop
 import io.github.joanrra2.pocketwake.core.Topics
 import org.json.JSONArray
 import org.json.JSONObject
@@ -72,6 +74,36 @@ class SettingsRepository(context: Context) {
         prefs.edit { putString(K_LAST_WAKES, o.toString()) }
     }
 
+    /**
+     * Remote-desktop access per PC name, kept only on this phone. Earlier test builds kept
+     * only RustDesk IDs; those are read as RustDesk.
+     */
+    fun loadRemote(): Map<String, RemoteAccess> = runCatching {
+        val raw = prefs.getString(K_REMOTE, null)
+        if (raw == null) {
+            val old = JSONObject(prefs.getString(K_RUSTDESK_OLD, "{}") ?: "{}")
+            return@runCatching old.keys().asSequence().associateWith { RemoteAccess(old.getString(it)) }
+        }
+        val o = JSONObject(raw)
+        o.keys().asSequence().associateWith { k ->
+            val e = o.getJSONObject(k)
+            RemoteAccess(
+                id = e.getString("id"),
+                app = e.optString("app", RemoteDesktop.RUSTDESK),
+                link = e.optString("link", RemoteDesktop.RUSTDESK_LINK),
+            )
+        }.filterValues { RemoteDesktop.normalizeId(it.id) == it.id && RemoteDesktop.linkError(it.link) == null }
+    }.getOrDefault(emptyMap())
+
+    fun saveRemote(map: Map<String, RemoteAccess>) {
+        val o = JSONObject()
+        map.forEach { (k, v) -> o.put(k, JSONObject().put("id", v.id).put("app", v.app).put("link", v.link)) }
+        prefs.edit {
+            putString(K_REMOTE, o.toString())
+            remove(K_RUSTDESK_OLD)
+        }
+    }
+
     /** Stable random MQTT client id for this install, e.g. "pocketwake-3f9a1c2e". */
     fun clientId(): String = prefs.getString(K_CLIENT_ID, null) ?: run {
         val id = "pocketwake-" + UUID.randomUUID().toString().take(8)
@@ -100,6 +132,8 @@ class SettingsRepository(context: Context) {
         const val K_PREFIX = "topic.prefix"
         const val K_MANUAL = "hosts.manual"
         const val K_LAST_WAKES = "hosts.lastWakes"
+        const val K_REMOTE = "hosts.remote"
+        const val K_RUSTDESK_OLD = "hosts.rustdesk"
         const val K_CLIENT_ID = "mqtt.clientId"
     }
 }

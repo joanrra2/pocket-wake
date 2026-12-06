@@ -157,4 +157,26 @@ class WakeResultTest {
         assertTrue(woken.wake is WakeStatus.Waiting)
         assertFalse(b.addManual(pc).forgetDiscovered()[pc]!!.watchOnly)
     }
+
+    @Test fun `forgetting a PC, the cleared result and state remove its card`() {
+        // Watch-only with a state (zz-m on the board): result cleared first, then the state.
+        var b = HostBook().onState(pc, Presence.ONLINE, t0, live = false).onResult(pc, BoardResult.WatchOnly, t0, live = false)
+        assertTrue(b.fromBoard(pc))
+        b = b.onResultCleared(pc)
+        assertTrue("still has its state", b.fromBoard(pc))
+        b = b.onState(pc, Presence.CLEARED, t0 + 1)
+        assertNull(b[pc])
+        assertFalse(b.fromBoard(pc))
+
+        // Known only from its "watch only" result (no IP on the board): gone with the result.
+        val onlyResult = HostBook().onResult(pc, BoardResult.WatchOnly, t0, live = false)
+        assertTrue(onlyResult.fromBoard(pc))
+        assertNull(onlyResult.onResultCleared(pc)[pc])
+
+        // Added by hand: the card stays, as a plain PC to wake by name.
+        val manual = onlyResult.addManual(pc).onResultCleared(pc)
+        assertFalse(manual.fromBoard(pc))
+        assertTrue(manual[pc]!!.manual)
+        assertFalse(manual[pc]!!.watchOnly)
+    }
 }
