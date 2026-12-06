@@ -25,15 +25,15 @@ public sealed record BrokerConfig
 
 /// <summary>
 /// The remote-desktop app whose service the agent reports and, "on demand", starts and stops.
-/// RustDesk by default; any other app with a Windows service or systemd unit works by
-/// naming it in <see cref="Service"/>.
+/// RustDesk by default; any other app with a Windows service, systemd unit or launchd
+/// daemon works by naming it in <see cref="Service"/>.
 /// </summary>
 public sealed record RemoteConfig
 {
     /// <summary>"rustdesk" (default) fills in the two fields below; anything else is shown as is.</summary>
     public string Provider { get; init; } = RemoteProviders.RustDesk;
 
-    /// <summary>Windows service or systemd unit name. Empty: the provider's default.</summary>
+    /// <summary>Windows service, systemd unit or launchd label. Empty: the provider's default.</summary>
     public string Service { get; init; } = "";
 
     /// <summary>
@@ -84,10 +84,11 @@ public sealed record AgentConfig
         : "/etc/pocket-wake/agent.json";
 
     /// <summary>Everything wrong with the config; empty when it can be used.</summary>
-    /// <param name="windows">Checking for Windows (service names, DPAPI).</param>
-    /// <param name="hasCredential">A systemd credential holds the password (Linux; see <see cref="BrokerSecret"/>).</param>
-    public IReadOnlyList<string> Errors(bool windows, bool hasCredential = false)
+    /// <param name="os">The system it is checked for (service names, DPAPI).</param>
+    /// <param name="hasCredential">A systemd credential or the keychain holds the password (Linux, macOS; see <see cref="BrokerSecret"/>).</param>
+    public IReadOnlyList<string> Errors(HostOs os, bool hasCredential = false)
     {
+        var windows = os == HostOs.Windows;
         var e = new List<string>();
         if (Topics.NameError(Name) is { } n) e.Add(n);
         if (Topics.PrefixError(Prefix) is { } p) e.Add(p);
@@ -102,8 +103,8 @@ public sealed record AgentConfig
             e.Add("Still the example: fill in your broker's host and this agent's password");
         if (Remote.IdleMinutes is < 1 or > 24 * 60) e.Add("remote.idleMinutes must be 1-1440");
         if (Remote.ReadySeconds is < 0 or > 120) e.Add("remote.readySeconds must be 0-120");
-        if (Remote.OnDemand && RemoteProviders.ServiceName(Remote, windows).Length == 0)
-            e.Add($"remote.service is needed for \"{Remote.Provider}\": its Windows service or systemd unit name");
+        if (Remote.OnDemand && RemoteProviders.ServiceName(Remote, os).Length == 0)
+            e.Add($"remote.service is needed for \"{Remote.Provider}\": its Windows service, systemd unit or launchd label");
         return e;
     }
 }
@@ -116,9 +117,14 @@ public static class RemoteProviders
     public static bool IsRustDesk(RemoteConfig r) =>
         string.Equals(r.Provider.Trim(), RustDesk, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>RustDesk's installer names its service "RustDesk" on Windows and "rustdesk" on Linux.</summary>
-    public static string ServiceName(RemoteConfig r, bool windows) =>
-        r.Service.Trim() is { Length: > 0 } s ? s : IsRustDesk(r) ? (windows ? "RustDesk" : "rustdesk") : "";
+    /// <summary>
+    /// RustDesk's installer names its service "RustDesk" on Windows, "rustdesk" on Linux, and
+    /// its launchd daemon "com.carriez.RustDesk_service" on macOS.
+    /// </summary>
+    public static string ServiceName(RemoteConfig r, HostOs os) =>
+        r.Service.Trim() is { Length: > 0 } s ? s
+        : !IsRustDesk(r) ? ""
+        : os switch { HostOs.Windows => "RustDesk", HostOs.MacOS => "com.carriez.RustDesk_service", _ => "rustdesk" };
 
     /// <summary>
     /// RustDesk needs several seconds after its service starts before its ID is online

@@ -281,8 +281,8 @@ to the broker.
 
 A small service on the PC adds **Sleep…** and **Shut down…** to its card, and can keep
 the remote-desktop service **off until you tap Open** (on demand), so it isn't listening
-all day. It runs on Windows and Linux; RustDesk works out of the box and other apps by
-their service name.
+all day. It runs on Windows and Linux (macOS is experimental); RustDesk works out of the
+box and other apps by their service name.
 
 <p align="center">
   <img src="screenshots/agent-cards.png" width="260" alt="Three PC cards: GAMING-PC asleep (agent), MEDIA-PC with AnyDesk running, OFFICE-PC with RustDesk off until you open it">
@@ -294,7 +294,9 @@ their service name.
 
 1. In EMQX, add a login just for that PC's agent, and the rules for it and for the phone
    (the phone's are the three optional *PC agent* rules in step 2.5).
-2. Install the agent on the PC and fill in its config: name (exactly as on the board),
+2. Download the agent for the PC from the
+   [latest release](https://github.com/joanrra2/pocket-wake/releases/latest) (Windows,
+   Linux or macOS package), run its install script and fill in its config: name (exactly as on the board),
    prefix, broker address and the agent's login. Set `"onDemand": true` under `remote`
    to keep the remote desktop off until you use it.
 3. Within a few seconds the PC's card shows **Agent online**, and its menu gets

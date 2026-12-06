@@ -74,10 +74,11 @@ Still open **(firmware)**:
 ## PC agent
 
 - ~~**Shutdown or sleep** of a PC~~ and ~~**remote desktop on demand**~~: the
-  [agent](agent/README.md) (Windows and Linux) listens on `<prefix>/pc/<name>/set`, with
-  RustDesk by default and other apps by service name. Next: signed release builds of the
-  agent, a tray icon showing that a session is open, and confirming RustDesk's session
-  detection on Linux.
+  [agent](agent/README.md) (Windows, Linux, and macOS experimentally) listens on `<prefix>/pc/<name>/set`, with
+  RustDesk by default and other apps by service name; release packages for each platform.
+  Next: signing the agent (Windows code signing, Apple notarization), a tray icon showing
+  that a session is open, and confirming RustDesk's on-demand and session detection on
+  Linux and on a real Mac.
 
 ## Integrations
 

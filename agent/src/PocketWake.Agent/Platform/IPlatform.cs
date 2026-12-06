@@ -22,11 +22,13 @@ public interface IPlatform
 
     /// <summary>
     /// After <see cref="Sleep"/>, how long to wait before reconnecting: Linux suspends a
-    /// moment after <c>systemctl suspend</c> returns, Windows only returns after waking up.
+    /// moment after <c>systemctl suspend</c> returns (macOS after <c>pmset sleepnow</c>),
+    /// Windows only returns after waking up.
     /// </summary>
     TimeSpan AfterSleepDelay { get; }
 
     public static IPlatform Current() => OperatingSystem.IsWindows() ? new WindowsPlatform()
         : OperatingSystem.IsLinux() ? new LinuxPlatform()
-        : throw new PlatformNotSupportedException("The agent runs on Windows and Linux");
+        : OperatingSystem.IsMacOS() ? new MacPlatform()
+        : throw new PlatformNotSupportedException("The agent runs on Windows, Linux and macOS");
 }

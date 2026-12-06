@@ -8,11 +8,13 @@ to the same MQTT broker as the board and the app, so from the PC's card you can 
   turned on, keep that service **off until you open it** from the app. Fewer hours with
   the service listening means fewer chances for someone else to reach it.
 
-RustDesk is the default. Any other remote-desktop app that runs as a Windows service or a
-systemd unit works by giving the service name (see [Providers](#providers)).
+RustDesk is the default. Any other remote-desktop app that runs as a Windows service, a
+systemd unit or a launchd daemon works by giving the service name (see [Providers](#providers)).
 
 It runs on **Windows 10/11** (as a Windows service) and **Linux** with systemd (x64 and
-arm64, e.g. a Raspberry Pi). macOS isn't supported.
+arm64, e.g. a Raspberry Pi). **macOS** (Apple Silicon and Intel, as a launchd daemon) is
+**experimental**: it is built and tested by CI on a Mac, but nobody has tried it on their
+own Mac yet. Please [report](https://github.com/joanrra2/pocket-wake/issues) how it goes.
 
 <p align="center">
   <img src="../docs/screenshots/agent-cards.png" width="260" alt="Three PC cards: GAMING-PC asleep (agent), MEDIA-PC with AnyDesk running, OFFICE-PC with RustDesk off until you open it">
@@ -48,10 +50,10 @@ With `onDemand`, tapping **Open in RustDesk** goes through the agent first:
 - **Its own broker login**, limited by access rules to its three topics (see
   [Broker rules](#broker-rules)).
 - **Its password is encrypted at rest**: on Windows with DPAPI for the service's account
-  (LocalSystem), on Linux with `systemd-creds` (tied to the TPM, or the host's key). A copy
-  of the config file, a backup or the disk read from another PC is useless. The config is
-  also readable only by SYSTEM and Administrators (Windows) or root (Linux, mode 600). See
-  [The broker password](#the-broker-password).
+  (LocalSystem), on Linux with `systemd-creds` (tied to the TPM, or the host's key), on
+  macOS in the System keychain. A copy of the config file, a backup or the disk read from
+  another PC is useless. The config is also readable only by SYSTEM and Administrators
+  (Windows) or root (Linux and macOS, mode 600). See [The broker password](#the-broker-password).
 - **`allowSleep` / `allowShutdown`** turn either command off for PCs that must stay up.
 - It needs to run as LocalSystem / root: that's what sleeping, shutting down and starting
   or stopping another service require.
@@ -65,38 +67,50 @@ In EMQX: **Access Control → Authentication → + Add** a login just for this P
 
 ### 2. Get the agent
 
-Build it with the [.NET 10 SDK](https://dotnet.microsoft.com/download) (it publishes a
-single self-contained file, about 40 MB; the PC doesn't need .NET installed):
+Download the package for the PC from the
+[latest release](https://github.com/joanrra2/pocket-wake/releases/latest) and unpack it:
 
-```sh
-cd agent
-dotnet publish src/PocketWake.Agent -c Release -r win-x64     -o publish/win-x64
-dotnet publish src/PocketWake.Agent -c Release -r linux-x64   -o publish/linux-x64
-dotnet publish src/PocketWake.Agent -c Release -r linux-arm64 -o publish/linux-arm64
-```
+| PC | Package |
+|---|---|
+| Windows 10/11 | `pocket-wake-agent-<version>-windows-x64.zip` |
+| Linux, Intel/AMD | `pocket-wake-agent-<version>-linux-x64.tar.gz` |
+| Linux, ARM (Raspberry Pi 4/5 with a 64-bit OS) | `pocket-wake-agent-<version>-linux-arm64.tar.gz` |
+| Mac with Apple Silicon (M1 and later) | `pocket-wake-agent-<version>-macos-arm64.tar.gz` |
+| Mac with an Intel chip | `pocket-wake-agent-<version>-macos-x64.tar.gz` |
+
+Each holds the agent (one self-contained file, about 40 MB: the PC doesn't need .NET),
+its install script and `INSTALL.txt`. `pocket-wake-agent-<version>.sha256` has the
+checksums.
+
+Or build it yourself with the [.NET 10 SDK](https://dotnet.microsoft.com/download):
+`dotnet publish src/PocketWake.Agent -c Release -r <rid> -o publish/<rid>` in `agent/`, with
+`win-x64`, `linux-x64`, `linux-arm64`, `osx-arm64` or `osx-x64`; the install scripts are in
+`install/`.
 
 ### 3a. Windows
 
-In an **administrator** PowerShell:
+In an **administrator** PowerShell, in the unpacked folder:
 
 ```powershell
-.\install\install-windows.ps1 -Exe .\publish\win-x64\pocketwake-agent.exe
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
 ```
 
 The first run writes an example `C:\ProgramData\PocketWake\agent.json` and stops. Fill it
 in (see [Config](#config)), then run the same command again: it checks the config,
 installs the **PocketWakeAgent** service (automatic start, restarted if it fails) and
 starts it. When the service starts, it encrypts the password in the file (see
-[The broker password](#the-broker-password)). Run the script again after building a new
-version to update.
+[The broker password](#the-broker-password)). To update, run the script from a newer
+package.
 
-Remove it with `.\install\install-windows.ps1 -Uninstall` (add `-RemoveConfig` to delete
-the config too).
+Remove it with `.\install-windows.ps1 -Uninstall` (add `-RemoveConfig` to delete the
+config too).
 
 ### 3b. Linux (systemd)
 
+In the unpacked folder:
+
 ```sh
-sudo sh install/install-linux.sh publish/linux-x64/pocketwake-agent
+sudo sh ./install-linux.sh
 ```
 
 Same flow: the first run writes `/etc/pocket-wake/agent.json` (mode 600) and stops; fill
@@ -104,9 +118,31 @@ it in and run it again to install and start `pocketwake-agent.service`. The inst
 moves the password into an encrypted systemd credential (systemd 250 or later; on older
 systems it stays in the config, mode 600).
 `journalctl -u pocketwake-agent -f` shows its log. Remove it with
-`sudo sh install/install-linux.sh --uninstall`.
+`sudo sh ./install-linux.sh --uninstall`.
 
 Sleep on Linux uses `systemctl suspend`; check that suspending works on that PC first.
+
+### 3c. macOS (experimental)
+
+In Terminal, in the unpacked folder:
+
+```sh
+sudo sh ./install-macos.sh
+```
+
+Same flow: the first run writes `/etc/pocket-wake/agent.json` (mode 600) and stops; fill
+it in and run it again. It installs the agent in `/usr/local/bin`, starts it as the
+launchd daemon `io.github.joanrra2.pocketwake-agent` (started at boot, restarted if it
+stops) and moves the password into the System keychain. The agent isn't notarized by
+Apple, so the script removes the download's quarantine flag from it. Its log is
+`/Library/Logs/PocketWake/agent.log`. Remove it with `sudo sh ./install-macos.sh --uninstall`.
+
+Sleep uses `pmset sleepnow` and shutdown `shutdown -h now`. For on demand, RustDesk's
+installer adds the launchd daemon `com.carriez.RustDesk_service`, which the agent unloads to
+stop it and loads again to start it. RustDesk also runs a per-user part when someone is
+logged in, which the agent doesn't manage; whether stopping the daemon is enough to make
+the Mac unreachable, and whether RustDesk's `--cm` process shows a session there, is what
+needs trying on a real Mac. If it isn't, set `sessionMatch` to `none` (see [Config](#config)).
 
 ### 4. Check it in the app
 
@@ -149,7 +185,7 @@ service's state there too. What each card line means is in
 | `broker.port` | MQTT over TLS; 8883 on EMQX. |
 | `broker.username`, `broker.password` | The agent's own login. |
 | `remote.provider` | `rustdesk` (default), or any name for another app (shown in the log). |
-| `remote.service` | The Windows service or systemd unit to report and start/stop. Empty with `rustdesk`: `RustDesk` on Windows, `rustdesk` on Linux. |
+| `remote.service` | The Windows service, systemd unit or launchd label (of a daemon in `/Library/LaunchDaemons`) to report and start/stop. Empty with `rustdesk`: `RustDesk` on Windows, `rustdesk` on Linux, `com.carriez.RustDesk_service` on macOS. |
 | `remote.sessionMatch` | How to tell a session is open: words that must all appear as whole arguments of one running process. Empty with `rustdesk`: `rustdesk --cm` (RustDesk's connection window). `none`: can't tell. |
 | `remote.onDemand` | `true`: stop the service when the agent starts (unless a session is open), start it on `remote on` from the app, stop it again after `idleMinutes` without a session. |
 | `remote.idleMinutes` | 1–1440. Only used with `onDemand`. |
@@ -179,6 +215,9 @@ You always type it in plain text in `broker.password`; the agent takes it from t
   config, and adds `LoadCredentialEncrypted=` to the service. systemd decrypts it for the
   service only. To change it, put the new one in `broker.password` and run the installer
   again.
+- **macOS** (experimental): the installer runs `pocketwake-agent --protect`, which stores
+  the password in the System keychain (an item only root can read) and removes it from the
+  config. To change it, put the new one in `broker.password` and run the installer again.
 
 Anyone who is Administrator / root on that PC can still get the password (the service
 has to log in with it); that's why the agent's login may only touch its own three topics.
@@ -202,10 +241,11 @@ In the app, *⋮ → Add remote desktop… → Other app* takes the app's name a
 
 <p align="center"><img src="../docs/screenshots/remote-dialog.png" width="300" alt="The Remote desktop dialog with Other app picked: app name AnyDesk, link anydesk:{id}"></p>
 
-Find a service's name with `Get-Service *desk*` (Windows) or
-`systemctl list-units --type=service | grep -i desk` (Linux). To find a `sessionMatch`,
-compare the process list with and without a session open
-(`Get-CimInstance Win32_Process | select CommandLine`, or `ps -eo args`).
+Find a service's name with `Get-Service *desk*` (Windows),
+`systemctl list-units --type=service | grep -i desk` (Linux) or
+`ls /Library/LaunchDaemons | grep -i desk` (macOS: the label is the file name without
+`.plist`). To find a `sessionMatch`, compare the process list with and without a session
+open (`Get-CimInstance Win32_Process | select CommandLine`, or `ps -axww -o args`).
 
 ## Broker rules
 

@@ -26,7 +26,7 @@ public sealed class AgentWorker(AgentConfig cfg, IPlatform os, ILogger<AgentWork
     private readonly string _setTopic = Topics.Set(cfg.Prefix, cfg.Name);
     private readonly string _agentTopic = Topics.Agent(cfg.Prefix, cfg.Name);
     private readonly string _remoteTopic = Topics.Remote(cfg.Prefix, cfg.Name);
-    private readonly string _service = RemoteProviders.ServiceName(cfg.Remote, OperatingSystem.IsWindows());
+    private readonly string _service = RemoteProviders.ServiceName(cfg.Remote, HostOsInfo.Current());
     private readonly string? _sessionMatch = RemoteProviders.SessionMatch(cfg.Remote);
     private readonly OnDemandPolicy? _policy = cfg.Remote.OnDemand
         ? new OnDemandPolicy(TimeSpan.FromMinutes(cfg.Remote.IdleMinutes), RemoteProviders.SessionMatch(cfg.Remote) != null)

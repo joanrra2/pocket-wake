@@ -10,7 +10,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Generated P/Invoke for SetSuspendState (powrprof.dll). -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- One file per platform: dotnet publish -r win-x64 | linux-x64 | linux-arm64 -->
+    <!-- One file per platform: dotnet publish -r win-x64 | linux-x64 | linux-arm64 | osx-arm64 | osx-x64 -->
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

@@ -45,7 +45,7 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
   app's name and link with `{id}` where the ID goes (e.g. `anydesk:{id}`). The ID stays on
   the phone (or in the browser). If the `rustdesk://` link isn't handled, the Android app
   copies the ID and opens RustDesk to paste it; the web app copies it too.
-- **PC agent** (optional, Windows and Linux): a small service on the PC
+- **PC agent** (optional, Windows and Linux; macOS experimental): a small service on the PC
   ([`agent/`](agent/README.md)) adds **Sleep…** and **Shut down…** to its card and shows
   whether its remote-desktop service is running. *On demand*, it keeps that service off
   until you tap **Open**, then stops it again once nobody is connected. Its broker

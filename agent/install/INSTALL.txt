@@ -1,0 +1,44 @@
+Pocket Wake agent
+=================
+
+A small service for the PC that lets the Pocket Wake app put it to sleep, shut it
+down, and keep its remote desktop (RustDesk by default) off until you use it.
+Full guide: https://github.com/joanrra2/pocket-wake/blob/main/agent/README.md
+
+Before installing, give the agent its own login on your MQTT broker and the rules
+for it (the guide's "Broker rules" section).
+
+Each install script runs twice: the first time it writes an example config and
+stops; fill it in (the PC's name exactly as on the board, the broker address and
+the agent's login), then run the same command again to install and start it.
+The broker password is encrypted on the PC when it installs.
+
+Windows 10/11 (x64)
+-------------------
+In PowerShell as Administrator, in this folder:
+
+    powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+
+Config: C:\ProgramData\PocketWake\agent.json
+Logs:   Event Viewer > Windows Logs > Application, source PocketWakeAgent
+Remove: powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -Uninstall
+
+Linux with systemd (x64, arm64)
+-------------------------------
+In this folder:
+
+    sudo sh ./install-linux.sh
+
+Config: /etc/pocket-wake/agent.json
+Logs:   journalctl -u pocketwake-agent -f
+Remove: sudo sh ./install-linux.sh --uninstall
+
+macOS (Apple Silicon, Intel) - experimental
+-------------------------------------------
+Not yet tried on a real Mac: please report how it goes. In Terminal, in this folder:
+
+    sudo sh ./install-macos.sh
+
+Config: /etc/pocket-wake/agent.json (the password moves to the System keychain)
+Logs:   tail -f /Library/Logs/PocketWake/agent.log
+Remove: sudo sh ./install-macos.sh --uninstall

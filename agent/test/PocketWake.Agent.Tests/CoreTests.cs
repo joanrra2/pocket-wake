@@ -1,4 +1,5 @@
 using PocketWake.Agent.Core;
+using PocketWake.Agent.Platform;
 using Xunit;
 
 namespace PocketWake.Agent.Tests;
@@ -66,11 +67,12 @@ public class ConfigTests
     public void Defaults_are_rustdesk_tls_port_and_the_boards_prefix()
     {
         var c = AgentConfig.Parse(Json);
-        Assert.Empty(c.Errors(windows: true));
+        Assert.Empty(c.Errors(HostOs.Windows));
         Assert.Equal(8883, c.Broker.Port);
         Assert.Equal("sinkhole", c.Prefix);
-        Assert.Equal("RustDesk", RemoteProviders.ServiceName(c.Remote, windows: true));
-        Assert.Equal("rustdesk", RemoteProviders.ServiceName(c.Remote, windows: false));
+        Assert.Equal("RustDesk", RemoteProviders.ServiceName(c.Remote, HostOs.Windows));
+        Assert.Equal("rustdesk", RemoteProviders.ServiceName(c.Remote, HostOs.Linux));
+        Assert.Equal("com.carriez.RustDesk_service", RemoteProviders.ServiceName(c.Remote, HostOs.MacOS));
         Assert.Equal("rustdesk --cm", RemoteProviders.SessionMatch(c.Remote));
         Assert.Equal(30, c.Remote.IdleMinutes);
         Assert.Equal(TimeSpan.FromSeconds(15), RemoteProviders.ReadyDelay(c.Remote));
@@ -92,7 +94,7 @@ public class ConfigTests
         Assert.Equal(TimeSpan.Zero, RemoteProviders.ReadyDelay(new RemoteConfig { Provider = "anydesk" }));
         Assert.Equal(TimeSpan.FromSeconds(5), RemoteProviders.ReadyDelay(new RemoteConfig { ReadySeconds = 5 }));
         var c = AgentConfig.Parse(Json);
-        Assert.Contains((c with { Remote = new RemoteConfig { ReadySeconds = 500 } }).Errors(windows: true), e => e.Contains("readySeconds"));
+        Assert.Contains((c with { Remote = new RemoteConfig { ReadySeconds = 500 } }).Errors(HostOs.Windows), e => e.Contains("readySeconds"));
         Assert.DoesNotContain("readySeconds", new AgentConfig().ToJson());
     }
 
@@ -101,11 +103,11 @@ public class ConfigTests
     {
         var other = new RemoteConfig { Provider = "AnyDesk", OnDemand = true };
         var c = AgentConfig.Parse(Json) with { Remote = other };
-        Assert.Contains(c.Errors(windows: true), e => e.Contains("remote.service"));
+        Assert.Contains(c.Errors(HostOs.Windows), e => e.Contains("remote.service"));
         Assert.Null(RemoteProviders.SessionMatch(other));
 
         c = c with { Remote = other with { Service = "AnyDesk" } };
-        Assert.Empty(c.Errors(windows: true));
+        Assert.Empty(c.Errors(HostOs.Windows));
 
         Assert.Null(RemoteProviders.SessionMatch(new RemoteConfig { SessionMatch = "none" }));
         Assert.Equal("anydesk --session", RemoteProviders.SessionMatch(other with { SessionMatch = "anydesk --session" }));
@@ -115,7 +117,7 @@ public class ConfigTests
     public void Broken_configs_say_what_is_wrong()
     {
         var c = AgentConfig.Parse("""{ "name": "a/b", "broker": { "host": "mqtts://x:8883", "port": 0 } }""");
-        var e = c.Errors(windows: false);
+        var e = c.Errors(HostOs.Linux);
         Assert.Contains(e, x => x.Contains("/ + or #"));
         Assert.Contains(e, x => x.Contains("host name only"));
         Assert.Contains(e, x => x.Contains("port"));
@@ -215,7 +217,7 @@ public class BrokerSecretTests
         Assert.Equal("", enc.Broker.Password);
         Assert.StartsWith(BrokerSecret.DpapiPrefix, enc.Broker.PasswordProtected);
         Assert.DoesNotContain("s3cret-value", enc.ToJson());
-        Assert.Empty(enc.Errors(windows: true));
+        Assert.Empty(enc.Errors(HostOs.Windows));
         Assert.Equal("s3cret-value", BrokerSecret.Resolve(AgentConfig.Parse(enc.ToJson()).Broker, null));
         Assert.Null(BrokerSecret.Protected(enc)); // nothing left to encrypt
     }
@@ -238,8 +240,8 @@ public class BrokerSecretTests
             File.WriteAllText(Path.Combine(dir, BrokerSecret.CredentialName), "from-systemd\n");
             Assert.Equal("from-systemd", BrokerSecret.Resolve(Config().Broker, dir));
             var noPassword = Config(password: "");
-            Assert.Contains(noPassword.Errors(windows: false), e => e.Contains("broker.password is empty"));
-            Assert.Empty(noPassword.Errors(windows: false, hasCredential: true));
+            Assert.Contains(noPassword.Errors(HostOs.Linux), e => e.Contains("broker.password is empty"));
+            Assert.Empty(noPassword.Errors(HostOs.Linux, hasCredential: true));
             Assert.True(BrokerSecret.HasCredential(Path.Combine(dir, "agent.json"), dir));
 
             File.WriteAllText(Path.Combine(dir, BrokerSecret.CredentialFile), "encrypted blob");
@@ -253,7 +255,7 @@ public class BrokerSecretTests
     {
         Assert.Equal("s3cret-value", BrokerSecret.Resolve(Config().Broker, null));
         var c = Config(password: "") with { Broker = Config().Broker with { Password = "", PasswordProtected = "dpapi:AAAA" } };
-        Assert.Contains(c.Errors(windows: false), e => e.Contains("passwordProtected"));
+        Assert.Contains(c.Errors(HostOs.Linux), e => e.Contains("passwordProtected"));
         Assert.DoesNotContain("passwordProtected", Config().ToJson());
     }
 
@@ -270,5 +272,82 @@ public class BrokerSecretTests
             Assert.False(File.Exists(path + ".tmp"));
         }
         finally { Directory.Delete(dir, recursive: true); }
+    }
+}
+
+public class MacOsTests
+{
+    [Fact]
+    public void Launchctl_print_is_running_only_with_its_state_line()
+    {
+        const string running = "system/com.carriez.RustDesk_service = {\n\tactive count = 1\n\tstate = running\n\tprogram = /Applications/RustDesk.app/Contents/MacOS/service\n}";
+        const string waiting = "system/com.carriez.RustDesk_service = {\n\tactive count = 0\n\tstate = not running\n\tlast exit code = 0\n}";
+        Assert.True(Launchctl.IsRunning(running));
+        Assert.False(Launchctl.IsRunning(waiting));
+        Assert.False(Launchctl.IsRunning(""));
+    }
+
+    [Fact]
+    public void Security_arguments_keep_quotes_and_backslashes()
+    {
+        Assert.Equal("\"plain\"", BrokerSecret.SecurityQuote("plain"));
+        Assert.Equal("\"a \\\"b\\\" c\\\\d\"", BrokerSecret.SecurityQuote("a \"b\" c\\d"));
+    }
+
+    [Fact]
+    public void Keychain_password_needs_no_password_in_the_config_on_macOS_only()
+    {
+        var c = new AgentConfig { Name = "MAC-MINI", Broker = new BrokerConfig { Host = "broker.example.com", Username = "mac-mini-agent" } };
+        Assert.Contains(c.Errors(HostOs.MacOS), e => e.Contains("broker.password is empty"));
+        Assert.Empty(c.Errors(HostOs.MacOS, hasCredential: true));
+    }
+
+    // These run only on a Mac (the CI's macOS job): they read the real system, change nothing.
+    [Fact]
+    public void Mac_platform_reads_processes_and_launchd()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        var p = new MacPlatform();
+        Assert.Contains(p.CommandLines(), l => l.Contains("launchd"));
+        Assert.Equal(ServiceState.Missing, p.ServiceState("io.github.joanrra2.no-such-service"));
+    }
+
+    // As root on a Mac only (the CI's macOS job sets POCKETWAKE_LAUNCHD_TEST=1 and runs it
+    // with sudo): the on-demand cycle on a throwaway daemon, as the agent does it.
+    [Fact]
+    public async Task Mac_platform_starts_and_stops_a_launchd_daemon()
+    {
+        if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("POCKETWAKE_LAUNCHD_TEST") != "1") return;
+        const string label = "io.github.joanrra2.pocketwake-ci-dummy";
+        var plist = MacPlatform.Plist(label);
+        File.WriteAllText(plist, $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+              <key>Label</key><string>{label}</string>
+              <key>ProgramArguments</key><array><string>/bin/sleep</string><string>3600</string></array>
+              <key>RunAtLoad</key><true/>
+              <key>KeepAlive</key><true/>
+            </dict></plist>
+            """);
+        var p = new MacPlatform();
+        var timeout = TimeSpan.FromSeconds(20);
+        try
+        {
+            Assert.Equal(ServiceState.Stopped, p.ServiceState(label)); // plist there, not loaded
+            await p.StartServiceAsync(label, timeout, CancellationToken.None);
+            Assert.Equal(ServiceState.Running, p.ServiceState(label));
+            Assert.Contains(p.CommandLines(), l => l.Contains("/bin/sleep 3600"));
+            await p.StopServiceAsync(label, timeout, CancellationToken.None); // KeepAlive must not bring it back
+            await Task.Delay(2000);
+            Assert.Equal(ServiceState.Stopped, p.ServiceState(label));
+            await p.StartServiceAsync(label, timeout, CancellationToken.None); // loads it again
+            Assert.Equal(ServiceState.Running, p.ServiceState(label));
+        }
+        finally
+        {
+            MacPlatform.Run("launchctl", "bootout", $"system/{label}");
+            File.Delete(plist);
+        }
     }
 }

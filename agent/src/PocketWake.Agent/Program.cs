@@ -7,7 +7,8 @@ using Microsoft.Extensions.Logging.EventLog;
 // pocketwake-agent [--config <file>]   run (as a Windows service, a systemd service or in a console)
 // pocketwake-agent --check [--config <file>]   validate the config file and exit
 // pocketwake-agent --example   print an example config
-// pocketwake-agent --protect [--config <file>]   Linux: move the password into a systemd credential
+// pocketwake-agent --protect [--config <file>]   Linux: move the password into a systemd credential;
+//                                                macOS: into the System keychain (as root)
 
 if (args.Contains("--example"))
 {
@@ -31,29 +32,29 @@ catch (Exception e)
     return 2;
 }
 var credentials = Environment.GetEnvironmentVariable("CREDENTIALS_DIRECTORY");
-var errors = cfg.Errors(OperatingSystem.IsWindows(), BrokerSecret.HasCredential(path, credentials));
+var errors = cfg.Errors(HostOsInfo.Current(), BrokerSecret.HasCredential(path, credentials));
 foreach (var e in errors) Fail($"{path}: {e}");
 if (errors.Count > 0) return 2;
-if (OperatingSystem.IsLinux() && (File.GetUnixFileMode(path) & (UnixFileMode.OtherRead | UnixFileMode.GroupRead)) != 0)
+if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(path) & (UnixFileMode.OtherRead | UnixFileMode.GroupRead)) != 0)
     Console.Error.WriteLine($"Warning: {path} holds the broker password and others can read it: chmod 600 {path}");
 if (args.Contains("--check"))
 {
     var where = !string.IsNullOrEmpty(cfg.Broker.PasswordProtected) ? "encrypted (DPAPI)"
-        : string.IsNullOrEmpty(cfg.Broker.Password) ? "in a systemd credential"
+        : string.IsNullOrEmpty(cfg.Broker.Password) ? (OperatingSystem.IsMacOS() ? "in the System keychain" : "in a systemd credential")
         : "in plain text" + (OperatingSystem.IsWindows() ? ", until the service encrypts it on start" : "");
     Console.WriteLine($"{path} is valid: {cfg.Name} on {cfg.Broker.Host}:{cfg.Broker.Port}, commands on {Topics.Set(cfg.Prefix, cfg.Name)}, password {where}");
     return 0;
 }
 if (args.Contains("--protect"))
 {
-    if (!OperatingSystem.IsLinux())
+    if (OperatingSystem.IsWindows())
     {
-        Console.Error.WriteLine("--protect is for Linux; on Windows the service encrypts the password itself when it starts");
+        Console.Error.WriteLine("--protect is for Linux and macOS; on Windows the service encrypts the password itself when it starts");
         return 2;
     }
     try
     {
-        Console.WriteLine(BrokerSecret.ProtectWithSystemd(path, cfg));
+        Console.WriteLine(OperatingSystem.IsMacOS() ? BrokerSecret.ProtectWithKeychain(path, cfg) : BrokerSecret.ProtectWithSystemd(path, cfg));
         return 0;
     }
     catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)

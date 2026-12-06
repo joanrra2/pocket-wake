@@ -14,6 +14,7 @@ namespace PocketWake.Agent.Core;
 /// <item>Linux: a systemd credential (<c>broker-password.cred</c> next to the config,
 /// encrypted with <c>systemd-creds</c>, tied to the TPM or the host key). systemd decrypts it
 /// into <c>$CREDENTIALS_DIRECTORY</c> for the service only.</item>
+/// <item>macOS (experimental): the System keychain, an item only root can read.</item>
 /// </list>
 /// A plain <c>broker.password</c> still works everywhere (development, older systemd).
 /// </summary>
@@ -22,6 +23,9 @@ public static class BrokerSecret
     public const string CredentialName = "broker-password";
     public const string CredentialFile = "broker-password.cred";
     public const string DpapiPrefix = "dpapi:";
+    public const string KeychainService = "PocketWake.Agent";
+    public const string KeychainAccount = CredentialName;
+    public const string SystemKeychain = "/Library/Keychains/System.keychain";
     private static readonly byte[] Entropy = "PocketWake.Agent/broker.password"u8.ToArray();
 
     /// <summary>The credential systemd decrypted for this service, or null.</summary>
@@ -35,7 +39,8 @@ public static class BrokerSecret
     /// <summary>True when the config may leave <c>broker.password</c> empty.</summary>
     public static bool HasCredential(string configPath, string? credentialsDirectory) =>
         FromCredentials(credentialsDirectory) is { Length: > 0 } ||
-        File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? ".", CredentialFile));
+        File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? ".", CredentialFile)) ||
+        (OperatingSystem.IsMacOS() && Environment.IsPrivilegedProcess && FromKeychain() is { Length: > 0 });
 
     /// <summary>The password to log in with. Throws with a message to show when it can't be read.</summary>
     public static string Resolve(BrokerConfig b, string? credentialsDirectory)
@@ -46,8 +51,58 @@ public static class BrokerSecret
             if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("broker.passwordProtected only works on Windows");
             return Unprotect(b.PasswordProtected);
         }
+        if (string.IsNullOrEmpty(b.Password) && OperatingSystem.IsMacOS())
+            return FromKeychain() is { Length: > 0 } k ? k
+                : throw new InvalidOperationException("broker.password is empty and the System keychain has no Pocket Wake password (the agent must run as root)");
         return b.Password;
     }
+
+    /// <summary>macOS: the password in the System keychain, or null (none there, or not root).</summary>
+    [SupportedOSPlatform("macos")]
+    public static string? FromKeychain()
+    {
+        var (code, output) = Platform.MacPlatform.Run("security", "find-generic-password",
+            "-s", KeychainService, "-a", KeychainAccount, "-w", SystemKeychain);
+        return code == 0 ? output.TrimEnd('\r', '\n') : null;
+    }
+
+    /// <summary>
+    /// macOS: stores the plain password in the System keychain and removes it from the config.
+    /// Returns a message; throws when it couldn't be stored (the config is then left alone).
+    /// </summary>
+    [SupportedOSPlatform("macos")]
+    public static string ProtectWithKeychain(string configPath, AgentConfig cfg)
+    {
+        if (string.IsNullOrEmpty(cfg.Broker.Password)) return "No plain password in the config: nothing to encrypt";
+        // Through security's interactive mode on stdin, so the password never shows in a process list.
+        var psi = new ProcessStartInfo("security")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add("-i");
+        string err;
+        using (var p = Process.Start(psi) ?? throw new InvalidOperationException("Can't run security"))
+        {
+            p.StandardInput.Write($"add-generic-password -U -s {SecurityQuote(KeychainService)} -a {SecurityQuote(KeychainAccount)} " +
+                $"-l {SecurityQuote("Pocket Wake agent broker password")} -w {SecurityQuote(cfg.Broker.Password)} {SecurityQuote(SystemKeychain)}\n");
+            p.StandardInput.Close();
+            var stderr = p.StandardError.ReadToEndAsync();
+            p.StandardOutput.ReadToEnd();
+            err = stderr.Result;
+            p.WaitForExit();
+        }
+        // security -i doesn't always fail with an exit code: read it back instead.
+        if (FromKeychain() != cfg.Broker.Password)
+            throw new InvalidOperationException($"couldn't store it in the System keychain (run as root): {err.Trim()}");
+        Save(configPath, cfg with { Broker = cfg.Broker with { Password = "" } });
+        return $"Stored the broker password in the System keychain and removed it from {configPath}";
+    }
+
+    /// <summary>A double-quoted argument for <c>security -i</c>.</summary>
+    internal static string SecurityQuote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     [SupportedOSPlatform("windows")]
     public static string Protect(string plain) =>
