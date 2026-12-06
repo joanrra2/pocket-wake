@@ -132,6 +132,12 @@ data class HostBook(
      * (discovered PCs only appear after connecting). Applied whenever such a PC appears.
      */
     val savedLastWakes: Map<String, LastWake> = emptyMap(),
+    /**
+     * PCs the board reported since the last (re)connect, or null outside that check. The
+     * broker only resends what it still holds, so a PC deleted while the app was away
+     * (Forget on another phone, removed on a newer board) sends nothing: see [dropUnseen].
+     */
+    val seenSinceConnect: Set<String>? = null,
 ) {
 
     /** Hosts sorted by name (case-insensitive, then exact) so cards never jump around. */
@@ -303,10 +309,16 @@ data class HostBook(
 
     /**
      * The retained result was deleted (an empty payload): the board got a MAC for a PC it
-     * only watched. Nothing else changes: an empty result means "no result yet".
+     * only watched. Nothing else changes: an empty result means "no result yet". A PC known
+     * only from its "watch only" result (no state, not added by hand) disappears.
      */
-    fun onResultCleared(name: String): HostBook =
-        hosts[name]?.takeIf { it.watchOnly }?.let { put(it.copy(watchOnly = false)) } ?: this
+    fun onResultCleared(name: String): HostBook {
+        val h = hosts[name]?.takeIf { it.watchOnly } ?: return this
+        return if (!h.reportsState && !h.manual) copy(hosts = hosts - name) else put(h.copy(watchOnly = false))
+    }
+
+    /** Still shown because of something the board published (a state or a "watch only" result). */
+    fun fromBoard(name: String): Boolean = hosts[name]?.let { it.reportsState || it.watchOnly } == true
 
     /** Cancel was sent; the board answers with "cancelled". */
     fun onCancelRequested(name: String, now: Long): HostBook = edit(name) { h ->
@@ -346,4 +358,30 @@ data class HostBook(
     }
 
     fun dismissWake(name: String): HostBook = edit(name) { it.copy(wake = WakeStatus.Idle) }
+
+    /** Connected (again): start noting which PCs the broker's retained messages bring back. */
+    fun onConnected(): HostBook = copy(seenSinceConnect = emptySet())
+
+    /** The board published a state or result for [name] (not an empty one) since connecting. */
+    fun seen(name: String): HostBook = seenSinceConnect?.let { copy(seenSinceConnect = it + name) } ?: this
+
+    /**
+     * Ends the check started by [onConnected], once the retained messages have arrived:
+     * PCs shown because of the board that it didn't report again are gone from the broker.
+     * Added-by-hand PCs stay as plain ones. A PC being woken stays, so a slow retained
+     * state can't end a wake.
+     */
+    fun dropUnseen(): HostBook {
+        val seen = seenSinceConnect ?: return this
+        var b = copy(seenSinceConnect = null)
+        for (h in hosts.values) {
+            if (h.name in seen || h.wake.isBusy || !(h.reportsState || h.watchOnly)) continue
+            b = if (h.manual) {
+                b.put(h.copy(presence = Presence.UNKNOWN, presenceSince = null, reportsState = false, watchOnly = false))
+            } else {
+                b.copy(hosts = b.hosts - h.name)
+            }
+        }
+        return b
+    }
 }

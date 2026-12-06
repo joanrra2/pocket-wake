@@ -104,9 +104,12 @@ fun HomeScreen(
     onCancelQueuedWake: () -> Unit = {},
     onPin: (String) -> Boolean = { false },
     onCancelWake: (String) -> Unit = {},
+    /** Deletes a PC's retained topics on the broker; returns the message to show. */
+    onForgetHost: suspend (String) -> String = { "" },
 ) {
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
+    val screenScope = rememberCoroutineScope()
     var adding by rememberSaveable { mutableStateOf(false) }
     val configured = ui.profile.isConfigured
     val hosts = ui.book.sorted
@@ -201,6 +204,8 @@ fun HomeScreen(
                     onCancel = { onCancelWake(host.name) },
                     onRemove = { onRemoveHost(host.name) },
                     onPin = { onPin(host.name) },
+                    // The screen's scope: the card leaves the list once the broker confirms.
+                    onForget = { screenScope.launch { snackbar.showSnackbar(onForgetHost(host.name)) } },
                     snackbar = snackbar,
                 )
             }
@@ -420,6 +425,7 @@ private fun HostCard(
     onCancel: () -> Unit,
     onRemove: () -> Unit,
     onPin: () -> Boolean,
+    onForget: () -> Unit,
     snackbar: SnackbarHostState,
 ) {
     val status = LocalStatusColors.current
@@ -428,6 +434,7 @@ private fun HostCard(
     val context = LocalContext.current
     val canPin = remember { WakeShortcuts.canPin(context) }
     var menu by remember { mutableStateOf(false) }
+    var confirmForget by remember { mutableStateOf(false) }
     val busy = host.wake.isBusy
     val online = host.presence == Presence.ONLINE
 
@@ -515,6 +522,13 @@ private fun HostCard(
                                 onClick = { menu = false; onRemove() },
                             )
                         }
+                        if (host.reportsState || host.watchOnly) {
+                            DropdownMenuItem(
+                                text = { Text("Forget…") },
+                                onClick = { menu = false; confirmForget = true },
+                                enabled = connected,
+                            )
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -544,6 +558,27 @@ private fun HostCard(
                 )
             }
         }
+    }
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("Forget ${host.name}?") },
+            text = {
+                Text(
+                    "Deletes what the board last published for this PC from your MQTT broker, so it " +
+                        "disappears here and from anything else that reads it. Use it for PCs you " +
+                        "removed on the board.\n\nIf the board still has this PC, it comes back the " +
+                        "next time the board reports it."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmForget = false
+                    onForget()
+                }) { Text("Forget") }
+            },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
+        )
     }
 }
 

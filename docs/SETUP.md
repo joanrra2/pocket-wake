@@ -120,10 +120,14 @@ so they may differ slightly.
    | `pocket-phone` | Subscribe | `sinkhole/stats` *(optional, ad-blocking card)* |
    | `pocket-phone` | Publish | `sinkhole/blocking/set` *(optional, ad-blocking switch)* |
    | `pocket-phone` | Subscribe | `sinkhole/wol/+/result` *(optional, wake results and Cancel; board firmware 0.6+)* |
+   | `pocket-phone` | Publish | `sinkhole/wol/+/state` *(optional, Forget)* |
+   | `pocket-phone` | Publish | `sinkhole/wol/+/result` *(optional, Forget)* |
 
    Leave out the three ad-blocking rules if the phone should only wake PCs: the app then
    hides the ad-blocking card. Without the `result` rule the app waits the default
    3 minutes, shows no Cancel button, and shows Wake on devices the board only watches.
+   Without the two Forget rules, *⋮ → Forget…* can't remove a PC you deleted on the board
+   (the app says so); you can still delete its topics with a desktop MQTT client.
    **Test connection** lists any topic the rules
    refuse.
 
@@ -267,6 +271,8 @@ Then connect to the PC with Remote Desktop, RustDesk, AnyDesk, Parsec…
 | The board didn't confirm (ad blocking) | The phone login can't publish `sinkhole/blocking/set` (step 2.5), or the board went offline. |
 | Board offline | The broker holds the board's "last will": it lost Wi-Fi or power. Wake requests wait until it reconnects. |
 | No PCs reported | Add an IP to the PC on the board, or add it by name in the app. |
+| A PC you removed on the board is still listed | Removing it on the board leaves its last state on the broker. *⋮ → Forget…* deletes it. |
+| The broker kept `<PC>` (Forget) | The phone login can't publish to `sinkhole/wol/+/state` and `…/result`: add the two optional Forget rules in step 2.5, or delete the PC's topics with a desktop MQTT client using a login that may. |
 
 **The PC doesn't wake** (the board's own Wake button doesn't work either)
 
@@ -291,5 +297,6 @@ the topics it needs; that's expected.)
 | `<prefix>/wol/<name>/result` | board → app | last wake result, retained (firmware 0.6+) |
 | `<prefix>/wol/<name>/state` | board → app | `online` / `offline`, retained, only for PCs with an IP |
 | `<prefix>/status` | board → app | `online` / `offline`, retained; `offline` is the board's last will |
+| `<prefix>/wol/<name>/state`, `…/result` | app → broker | empty, retained: only when you *Forget* a PC |
 
 Nothing else is sent: no analytics, no other servers.

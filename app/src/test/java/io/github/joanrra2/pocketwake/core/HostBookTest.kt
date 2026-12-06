@@ -10,6 +10,31 @@ import org.junit.Test
 class HostBookTest {
     private val t0 = 1_700_000_000_000L
 
+    @Test fun `after a reconnect, PCs the broker no longer holds are dropped`() {
+        // Seen before going to the background: a PC, a watch-only one, one added by hand
+        // that the board also reported, one only added by hand, and one being woken.
+        var b = HostBook()
+            .onState("KEPT", Presence.ONLINE, t0, live = false)
+            .onState("GONE", Presence.OFFLINE, t0, live = false)
+            .onResult("WATCHED", BoardResult.WatchOnly, t0, live = false)
+            .addManual("PINNED").onState("PINNED", Presence.ONLINE, t0, live = false)
+            .addManual("BY-NAME")
+            .onState("WAKING", Presence.OFFLINE, t0, live = false)
+        b = b.onWakeRequested("WAKING", t0).onWakePublished("WAKING", t0)
+        assertNull("no check before connecting", b.seen("KEPT").seenSinceConnect)
+        assertSame(b, b.dropUnseen())
+
+        // Reconnect: only KEPT comes back.
+        b = b.onConnected()
+        b = b.onState("KEPT", Presence.ONLINE, t0 + 1, live = false).seen("KEPT")
+        b = b.dropUnseen()
+        assertNull(b.seenSinceConnect)
+        assertEquals(listOf("BY-NAME", "KEPT", "PINNED", "WAKING"), b.sorted.map { it.name })
+        assertFalse("pinned stays as a plain PC", b["PINNED"]!!.reportsState)
+        assertEquals(Presence.UNKNOWN, b["PINNED"]!!.presence)
+        assertTrue("a wake in progress isn't cut short", b["WAKING"]!!.wake is WakeStatus.Waiting)
+    }
+
     @Test fun `retained states discover hosts without a since time`() {
         val b = HostBook()
             .onState("OFFICE-PC", Presence.OFFLINE, t0, live = false)

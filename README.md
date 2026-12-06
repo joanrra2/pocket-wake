@@ -35,6 +35,10 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
   waiting, and also shows wakes started elsewhere (Home Assistant, another phone).
 - **Watch-only devices**: a NAS, printer or camera saved on the board without a MAC
   shows its online dot and **Watch only** instead of a Wake button (board firmware 0.6+).
+- **Forget** a PC you removed on the board: *⋮ → Forget…* deletes what the board last
+  published for it from the broker (removing it on the board leaves that behind), so it
+  stops showing up. Needs the phone login to be allowed to publish to `<prefix>/wol/+/state`
+  and `<prefix>/wol/+/result`; see [the optional rules](docs/SETUP.md#2-create-the-mqtt-broker).
 - **Last wake** per PC ("Last woken yesterday · online after 41 s"), kept on the phone.
 - **Ad blocking** card: an on/off switch for the board's blocking (turning it off asks
   first) and its stats (queries blocked, blocklist size, devices), updated every minute.
@@ -91,6 +95,7 @@ In short:
 | `<prefix>/wol/<name>/set` | app → board | `1` (any payload wakes `<name>`; QoS 1, not retained); `cancel` stops waiting (firmware 0.6+, sent only after the board said `waking`) |
 | `<prefix>/wol/<name>/result` | board → app | firmware 0.6+, retained: `waking`, `online after 41 s`, `no answer after 3 min`, `cancelled`, `already online`, `watch only` (saved without a MAC: no Wake button)… |
 | `<prefix>/wol/<name>/state` | board → app | `online` / `offline` (retained; only PCs with an IP) |
+| `<prefix>/wol/<name>/state`, `…/result` | app → broker | empty, retained: only when you *Forget* a PC, to delete what the board left behind |
 | `<prefix>/status` | board → app | `online` / `offline` (retained, last will) |
 | `<prefix>/blocking` | board → app | `ON` / `OFF` (retained), ad blocking |
 | `<prefix>/blocking/set` | app → board | `ON` / `OFF` (QoS 1, not retained) |

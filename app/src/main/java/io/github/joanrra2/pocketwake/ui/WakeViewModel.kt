@@ -71,6 +71,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
     private var sessionJob: Job? = null
     private var tickJob: Job? = null
     private var queuedJob: Job? = null
+    private var sweepJob: Job? = null
     private var foreground = false
     val shortcutToken: String get() = repo.shortcutToken()
 
@@ -111,6 +112,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
             clientId = repo.clientId(),
             filters = Topics.filters(prefix),
             onMessage = { onMessage(prefix, it) },
+            onConnected = { onBrokerConnected() },
         )
         session = s
         sessionJob = viewModelScope.launch {
@@ -119,7 +121,27 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
         s.start()
     }
 
+    /**
+     * Runs on the client's thread on every (re)connect, before subscribing. PCs deleted on
+     * the broker while the app was away send nothing, so after [SWEEP_AFTER_CONNECT_MS] the
+     * ones the retained messages didn't bring back are dropped.
+     */
+    private fun onBrokerConnected() {
+        _ui.update { it.copy(book = it.book.onConnected()) }
+        val s = session
+        sweepJob?.cancel()
+        sweepJob = viewModelScope.launch {
+            delay(SWEEP_AFTER_CONNECT_MS)
+            // Lost the connection meanwhile: the next connect starts over.
+            if (s != null && s === session && s.state.value is Connection.Connected) {
+                _ui.update { it.copy(book = it.book.dropUnseen()) }
+            }
+        }
+    }
+
     private fun disconnect() {
+        sweepJob?.cancel()
+        sweepJob = null
         sessionJob?.cancel()
         sessionJob = null
         session?.let { s -> viewModelScope.launch(Dispatchers.IO) { runCatching { s.stop() } } }
@@ -152,7 +174,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
                 _ui.update { it.copy(book = it.book.onResultCleared(name), lastMessageAt = now) }
                 return
             }
-            _ui.update { it.copy(book = it.book.onResult(name, result, now, live = !m.retained), lastMessageAt = now) }
+            _ui.update { it.copy(book = it.book.onResult(name, result, now, live = !m.retained).seen(name), lastMessageAt = now) }
             if (result != BoardResult.Waking) persistLastWakes()
             return
         }
@@ -170,7 +192,10 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
             return
         }
         val name = Topics.hostFromStateTopic(prefix, m.topic) ?: return
-        _ui.update { it.copy(book = it.book.onState(name, presence, now, live = !m.retained), lastMessageAt = now) }
+        _ui.update {
+            val book = it.book.onState(name, presence, now, live = !m.retained)
+            it.copy(book = if (presence == Presence.CLEARED) book else book.seen(name), lastMessageAt = now)
+        }
     }
 
     // --- wake -------------------------------------------------------------------------
@@ -297,6 +322,37 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
         saveManual()
     }
 
+    /**
+     * Forgets a PC the board no longer has: deletes the retained state and result the board
+     * left for [name] on the broker (removing a PC on the board doesn't delete them), so it
+     * stops appearing here and everywhere else. A PC the board still has comes back the
+     * next time the board reports it.
+     *
+     * Confirmed by the empty state coming back from the broker, since a refused publish is
+     * still acknowledged (see [BrokerSession.clearRetained]). Returns the message to show.
+     */
+    suspend fun forgetHost(name: String): String {
+        val s = session ?: return "Not connected to the broker"
+        val prefix = _ui.value.profile.prefix
+        try {
+            withContext(Dispatchers.IO) {
+                // Result first: a "watch only" result left behind on its own would bring the
+                // card back on the next connect.
+                s.clearRetained(Topics.resultTopic(prefix, name))
+                s.clearRetained(Topics.stateTopic(prefix, name))
+            }
+        } catch (t: Throwable) {
+            return if (t is IllegalStateException) t.message ?: "Not connected" else "The broker didn't accept the request"
+        }
+        val gone = withTimeoutOrNull(FORGET_CONFIRM_MS) { ui.first { !it.book.fromBoard(name) } }
+        return if (gone != null) {
+            "Forgot $name"
+        } else {
+            "The broker kept $name. The phone login may not be allowed to publish to " +
+                "${Topics.stateTopic(prefix, "+")} (see the setup guide, step 2.5)."
+        }
+    }
+
     private fun saveManual() {
         val names = _ui.value.book.hosts.values.filter { it.manual }.map { it.name }
         viewModelScope.launch(Dispatchers.IO) { repo.saveManualHosts(names) }
@@ -339,5 +395,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
     private companion object {
         const val QUEUE_TIMEOUT_MS = 30_000L
         const val STATES_WAIT_MS = 2_500L
+        const val FORGET_CONFIRM_MS = 5_000L
+        const val SWEEP_AFTER_CONNECT_MS = 5_000L
     }
 }

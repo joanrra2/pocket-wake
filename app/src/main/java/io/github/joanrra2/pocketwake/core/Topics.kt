@@ -45,11 +45,15 @@ object Topics {
     fun stateTopic(prefix: String, name: String) = "$prefix/wol/$name/state"
     fun setTopic(prefix: String, name: String) = "$prefix/wol/$name/set"
     fun resultFilter(prefix: String) = "$prefix/wol/+/result"
+    fun resultTopic(prefix: String, name: String) = "$prefix/wol/$name/result"
     fun blockingTopic(prefix: String) = "$prefix/blocking"
     fun blockingSetTopic(prefix: String) = "$prefix/blocking/set"
     fun statsTopic(prefix: String) = "$prefix/stats"
 
-    /** Everything the app reads. Wake and blocking topics are only written. */
+    /**
+     * Everything the app reads. Wake and blocking topics are only written, and so are the
+     * state and result topics when the user forgets a PC (an empty retained message).
+     */
     fun filters(prefix: String) =
         listOf(statusTopic(prefix), stateFilter(prefix), blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix))
 
