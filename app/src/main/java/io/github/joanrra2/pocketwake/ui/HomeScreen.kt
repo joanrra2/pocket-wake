@@ -78,8 +78,10 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.joanrra2.pocketwake.core.BoardStats
 import io.github.joanrra2.pocketwake.core.Format
 import io.github.joanrra2.pocketwake.core.Host
+import io.github.joanrra2.pocketwake.core.LastWake
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.AgentCommand
 import io.github.joanrra2.pocketwake.core.AgentInfo
@@ -121,6 +123,7 @@ fun HomeScreen(
     onAgentCommand: suspend (String, AgentCommand) -> String = { _, _ -> "" },
     /** Asks an "on demand" agent to start the remote-desktop service; null when ready. */
     onPrepareRemote: suspend (String) -> String? = { null },
+    onClearNewDevices: () -> Unit = {},
 ) {
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
@@ -183,6 +186,9 @@ fun HomeScreen(
             if (ui.blocking.known || ui.stats != null) {
                 item { BoardCard(ui, onSetBlocking) }
             }
+            if (ui.newDevices.isNotEmpty()) {
+                item { NewDevicesCard(ui.newDevices, ui.now, onClearNewDevices) }
+            }
             item {
                 val online = hosts.count { it.presence == Presence.ONLINE }
                 val reporting = hosts.count { it.reportsState }
@@ -223,6 +229,7 @@ fun HomeScreen(
                     onForget = { screenScope.launch { snackbar.showSnackbar(onForgetHost(host.name)) } },
                     remote = ui.remote[host.name],
                     agent = ui.agents[host.name],
+                    history = ui.history[host.name].orEmpty(),
                     onSetRemote = { onSetRemote(host.name, it) },
                     onAgentCommand = { cmd -> screenScope.launch { snackbar.showSnackbar(onAgentCommand(host.name, cmd)) } },
                     onPrepareRemote = { onPrepareRemote(host.name) },
@@ -397,6 +404,14 @@ private fun BoardCard(ui: UiState, onSetBlocking: (Boolean) -> Unit) {
                 InfoRow("Blocked", value = "${Format.count(st.blocked)} of ${Format.count(st.total)} · ${Format.percent(st.percent)}")
                 InfoRow("Blocklist", value = "${Format.count(st.domains)} domains")
                 InfoRow("Devices", value = Format.count(st.clients))
+                st.internet?.let { net ->
+                    val up = net == BoardStats.Internet.ONLINE
+                    InfoRow(
+                        "Internet",
+                        leading = { StatusDot(if (up) LocalStatusColors.current.online else LocalStatusColors.current.warning, size = 8.dp) },
+                        value = if (up) "Online" + (st.latency?.let { " · $it ms" } ?: "") else "Down",
+                    )
+                }
                 st.uptimeAt(ui.now)?.let { InfoRow("Up for", value = Format.uptime(it)) }
                 st.restart?.let { why ->
                     InfoRow(
@@ -448,6 +463,7 @@ private fun HostCard(
     onForget: () -> Unit,
     remote: RemoteAccess?,
     agent: AgentInfo?,
+    history: List<LastWake>,
     onSetRemote: (RemoteAccess?) -> Unit,
     onAgentCommand: (AgentCommand) -> Unit,
     onPrepareRemote: suspend () -> String?,
@@ -461,6 +477,7 @@ private fun HostCard(
     var menu by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
     var editRemote by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var confirmAgent by remember { mutableStateOf<AgentCommand?>(null) }
     var startingRemote by remember { mutableStateOf(false) }
     val busy = host.wake.isBusy
@@ -542,6 +559,12 @@ private fun HostCard(
                                     menu = false
                                     if (!onPin()) scope.launch { snackbar.showSnackbar("Your launcher can't add shortcuts") }
                                 },
+                            )
+                        }
+                        if (history.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Wake history") },
+                                onClick = { menu = false; showHistory = true },
                             )
                         }
                         DropdownMenuItem(
@@ -643,6 +666,9 @@ private fun HostCard(
             }
         }
     }
+    if (showHistory) {
+        WakeHistoryDialog(host.name, history, now, onDismiss = { showHistory = false })
+    }
     if (editRemote) {
         RemoteDialog(
             pcName = host.name,
@@ -675,9 +701,10 @@ private fun HostCard(
             text = {
                 Text(
                     "Deletes what the board last published for this PC from your MQTT broker, so it " +
-                        "disappears here and from anything else that reads it. Use it for PCs you " +
-                        "removed on the board.\n\nIf the board still has this PC, it comes back the " +
-                        "next time the board reports it."
+                        "disappears here and from anything else that reads it. Boards with firmware 0.6.1 " +
+                        "or later do this themselves when you remove a PC; use it for PCs removed on an " +
+                        "older board, or while the board was off the broker.\n\nIf the board still has " +
+                        "this PC, it comes back the next time the board reports it."
                 )
             },
             confirmButton = {

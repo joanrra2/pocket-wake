@@ -4,7 +4,7 @@ import * as C from './core.js';
 import * as Store from './store.js';
 import { openSession, testConnection } from './broker.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.4.0';
 const { Topics, Format, Remote, Agent } = C;
 
 const state = {
@@ -15,6 +15,7 @@ const state = {
   board: { presence: 'unknown', since: null },
   blocking: C.newBlocking(),
   stats: null,
+  newDevices: [], // devices the board saw join while this page was connected (firmware 0.8+)
   book: {},
   remote: {}, // PC name → { id, app, link }, this browser only
   agents: {}, // PC name → { presence, remote } from its Pocket Wake agent
@@ -90,6 +91,14 @@ function onMessage(prefix, m) {
   const remoteFor = agentFor ? null : Agent.nameFromRemote(prefix, m.topic);
   if (agentFor || remoteFor) {
     onAgentMessage(agentFor || remoteFor, agentFor ? 'presence' : 'remote', m.payload);
+    state.lastMessageAt = now;
+    render();
+    return;
+  }
+  if (m.topic === Topics.newDevice(prefix)) {
+    const d = C.parseNewDevice(m.payload, now);
+    if (!d) return;
+    state.newDevices = C.addNewDevice(state.newDevices, d);
     state.lastMessageAt = now;
     render();
     return;
@@ -324,6 +333,7 @@ async function saveSettings() {
     state.board = { presence: 'unknown', since: null };
     state.blocking = C.newBlocking();
     state.stats = null;
+    state.newDevices = [];
     state.agents = {};
   }
   state.testReport = null;
@@ -406,6 +416,7 @@ function renderHome() {
       ${installHint()}
       ${connectionCard()}
       ${state.blocking.on !== null || state.stats ? boardCard() : ''}
+      ${state.newDevices.length ? newDevicesCard() : ''}
       <div class="section"><h3>Computers</h3><span class="count">${esc(count)}</span></div>
       ${hosts.length ? hosts.map(hostCard).join('') : emptyCard()}
       ${hosts.length ? '<p class="muted small m4">PCs with an IP on the board appear automatically. Names are case-sensitive.</p>' : ''}
@@ -474,6 +485,7 @@ function boardCard() {
       <span class="k">Devices</span><span class="v">${Format.count(st.clients)}</span>
       ${st.uptime !== null ? `<span class="k">Up for</span><span class="v">${Format.uptime(C.statsUptime(st, state.now))}</span>` : ''}
       ${st.restart ? `<span class="k">Last restart</span><span class="v${C.unexpectedRestart(st) ? ' warn-c' : ''}">${esc(st.restart.charAt(0).toUpperCase() + st.restart.slice(1))}</span>` : ''}
+      ${st.internet ? `<span class="k">Internet</span><span class="v${st.internet === 'online' ? '' : ' warn-c'}">${st.internet === 'online' ? `Online${st.latency !== null ? ` · ${st.latency} ms` : ''}` : 'Down'}</span>` : ''}
     </div>
     <p class="muted small mt8">Since the board restarted · updated ${Format.ago(state.now, st.at)}</p>`
     : on ? '<p class="muted small mt8">Blocking stats arrive within a minute.</p>' : '';
@@ -491,6 +503,20 @@ function boardCard() {
     </div>
     ${b.problem ? `<p class="small err-c mt8">${esc(b.problem)}</p>` : ''}
     ${stats}
+  </section>`;
+}
+
+function newDevicesCard() {
+  const list = state.newDevices;
+  const rows = list.map((d) => `<div>${esc(d.name ? `${d.name} (${d.ip})` : d.ip)}${d.mac ? ` · ${esc(d.mac)}` : ''} · ${Format.ago(state.now, d.at)}</div>`).join('');
+  return `
+  <section class="card" id="new-devices">
+    <div class="row">
+      <div class="grow status-title">${list.length === 1 ? 'New device on your network' : `${list.length} new devices on your network`}</div>
+      <button class="btn text" data-action="dismiss-new">Dismiss</button>
+    </div>
+    <div class="small mt8">${rows}</div>
+    <p class="muted small mt8">Not yours? Block it in the board's web UI (Devices).</p>
   </section>`;
 }
 
@@ -738,6 +764,7 @@ function reportCard(r) {
   if (required.length) parts.push(line('warn', 'err-c', `The broker won't let this login read ${required.join(' and ')}`, 'Add a Client Authorization rule for this login that allows Subscribe on it.'));
   if (r.blocking === true || r.blocking === false) parts.push(line('check', 'ok-c', `Ad blocking ${r.blocking ? 'on' : 'off'}`, "The home screen shows a switch and the board's stats."));
   else if (optional.length) parts.push(line('info', 'pri-c', 'Ad-blocking switch not allowed (optional)', `To see and switch ad blocking here, allow this login Subscribe on ${r.prefix}/blocking and ${r.prefix}/stats, and Publish on ${r.prefix}/blocking/set.`));
+  if (denied.includes(Topics.newDevice(r.prefix))) parts.push(line('info', 'pri-c', 'New-device alerts not allowed (optional)', `With board firmware 0.8 or later, allow this login Subscribe on ${Topics.newDevice(r.prefix)} to see devices that join your network while the app is open.`));
   if (denied.includes(Topics.resultFilter(r.prefix))) parts.push(line('info', 'pri-c', 'Wake results not allowed (optional)', `With board firmware 0.6 or later, allow this login Subscribe on ${Topics.resultFilter(r.prefix)} to get the board's own wake results and a Cancel button.`));
   if (Topics.agentFilters(r.prefix).some((f) => denied.includes(f))) parts.push(line('info', 'pri-c', 'PC agent not allowed (optional)', `If a PC runs the Pocket Wake agent, allow this login Subscribe on ${Topics.agentFilters(r.prefix).join(' and ')} and Publish on ${Agent.set(r.prefix, '+')} to sleep it, shut it down and start its remote desktop from here.`));
   return `<section class="card high report mt16">${parts.join('')}</section>`;
@@ -758,6 +785,7 @@ app.addEventListener('click', async (e) => {
     case 'retry': connect(); render(); break;
     case 'wake': wake(name); break;
     case 'blocking': setBlocking(el.dataset.on === 'on'); break;
+    case 'dismiss-new': state.newDevices = []; render(); break;
     case 'dismiss': setBook(C.dismissWake(state.book, name)); render(); break;
     case 'cancel-wake': cancelWake(name); break;
     case 'menu': state.menuFor = state.menuFor === name ? null : name; render(); break;
@@ -788,7 +816,7 @@ app.addEventListener('click', async (e) => {
         disconnect();
         await Store.forgetAll();
         savedLastWakes = {};
-        Object.assign(state, { profile: C.defaultProfile(), book: {}, remote: {}, agents: {}, board: { presence: 'unknown', since: null }, blocking: C.newBlocking(), stats: null, testReport: null, passwordLost: false, lastMessageAt: null });
+        Object.assign(state, { profile: C.defaultProfile(), book: {}, remote: {}, agents: {}, board: { presence: 'unknown', since: null }, blocking: C.newBlocking(), stats: null, newDevices: [], testReport: null, passwordLost: false, lastMessageAt: null });
         go('settings');
         toast('Saved settings erased');
       }

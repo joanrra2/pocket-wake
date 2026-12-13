@@ -10,6 +10,8 @@ import io.github.joanrra2.pocketwake.core.BoardStats
 import io.github.joanrra2.pocketwake.core.Blocking
 import io.github.joanrra2.pocketwake.core.BoardResult
 import io.github.joanrra2.pocketwake.core.HostBook
+import io.github.joanrra2.pocketwake.core.LastWake
+import io.github.joanrra2.pocketwake.core.NewDevice
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.Profile
 import io.github.joanrra2.pocketwake.core.AgentCommand
@@ -18,6 +20,7 @@ import io.github.joanrra2.pocketwake.core.AgentTopics
 import io.github.joanrra2.pocketwake.core.RemoteAccess
 import io.github.joanrra2.pocketwake.core.RemoteService
 import io.github.joanrra2.pocketwake.core.Topics
+import io.github.joanrra2.pocketwake.core.WakeHistory
 import io.github.joanrra2.pocketwake.core.WakeStatus
 import io.github.joanrra2.pocketwake.data.SettingsRepository
 import io.github.joanrra2.pocketwake.mqtt.BrokerSession
@@ -64,6 +67,10 @@ data class UiState(
     val remote: Map<String, RemoteAccess> = emptyMap(),
     /** What each PC's agent last said, by PC name (only PCs running the agent). */
     val agents: Map<String, AgentInfo> = emptyMap(),
+    /** Devices the board saw join the network while the app was open, newest first (firmware 0.8+). */
+    val newDevices: List<NewDevice> = emptyList(),
+    /** Last wakes per PC name, newest first, kept on this phone (see [WakeHistory]). */
+    val history: Map<String, List<LastWake>> = emptyMap(),
 )
 
 /**
@@ -86,8 +93,12 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
 
     init {
         val profile = repo.loadProfile()
-        val book = HostBook().withManual(repo.loadManualHosts()).withLastWakes(repo.loadLastWakes())
+        val lastWakes = repo.loadLastWakes()
+        val book = HostBook().withManual(repo.loadManualHosts()).withLastWakes(lastWakes)
+        // Also brings in the last wake saved by versions without a history.
+        val history = WakeHistory.record(repo.loadWakeHistory(), lastWakes)
         _ui.value = UiState(
+            history = history,
             profile = profile,
             passwordLost = repo.passwordLost(),
             savedWithoutTls = repo.savedWithoutTls(),
@@ -180,6 +191,12 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
             Topics.statsTopic(prefix) -> {
                 val stats = BoardStats.parse(m.payload, now) ?: return
                 _ui.update { it.copy(stats = stats, lastMessageAt = now) }
+                return
+            }
+            Topics.newDeviceTopic(prefix) -> {
+                // Not retained, so only devices that join while the app is connected.
+                val d = NewDevice.parse(m.payload, now) ?: return
+                _ui.update { it.copy(newDevices = NewDevice.add(it.newDevices, d), lastMessageAt = now) }
                 return
             }
         }
@@ -336,8 +353,17 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
 
     private fun persistLastWakes() {
         val map = _ui.value.book.lastWakes()
-        viewModelScope.launch(Dispatchers.IO) { repo.saveLastWakes(map) }
+        val before = _ui.value.history
+        val history = WakeHistory.record(before, map)
+        if (history !== before) _ui.update { it.copy(history = WakeHistory.record(it.history, map)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.saveLastWakes(map)
+            if (history !== before) repo.saveWakeHistory(history)
+        }
     }
+
+    /** Hides the new-device alerts until the next one arrives. */
+    fun clearNewDevices() = _ui.update { it.copy(newDevices = emptyList()) }
 
     // --- hosts ------------------------------------------------------------------------
 
@@ -353,9 +379,10 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
 
     /**
      * Forgets a PC the board no longer has: deletes the retained state and result the board
-     * left for [name] on the broker (removing a PC on the board doesn't delete them), so it
-     * stops appearing here and everywhere else. A PC the board still has comes back the
-     * next time the board reports it.
+     * left for [name] on the broker, so it
+     * stops appearing here and everywhere else. Boards from firmware 0.6.1 delete them when a
+     * PC is removed; older ones, or a board that was off the broker then, leave them behind.
+     * A PC the board still has comes back the next time the board reports it.
      *
      * Confirmed by the empty state coming back from the broker, since a refused publish is
      * still acknowledged (see [BrokerSession.clearRetained]). Returns the message to show.
@@ -447,6 +474,7 @@ class WakeViewModel(app: Application) : AndroidViewModel(app), DefaultLifecycleO
                 agents = if (brokerChanged) emptyMap() else it.agents,
                 blocking = if (brokerChanged) Blocking() else it.blocking,
                 stats = if (brokerChanged) null else it.stats,
+                newDevices = if (brokerChanged) emptyList() else it.newDevices,
                 testReport = null,
             )
         }

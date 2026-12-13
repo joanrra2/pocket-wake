@@ -193,7 +193,37 @@ test('blocking and stats topics', () => {
   assert.equal(Topics.blockingSet('sinkhole'), 'sinkhole/blocking/set');
   assert.equal(Topics.stats('home/sinkhole'), 'home/sinkhole/stats');
   assert.deepEqual(Topics.filters('sinkhole'), ['sinkhole/status', 'sinkhole/wol/+/state', 'sinkhole/blocking', 'sinkhole/stats', 'sinkhole/wol/+/result',
-    'sinkhole/pc/+/agent', 'sinkhole/pc/+/remote']);
+    'sinkhole/new_device', 'sinkhole/pc/+/agent', 'sinkhole/pc/+/remote']);
+  // Everything but the board and PC states is optional.
+  assert.deepEqual(Topics.optionalFilters('sinkhole'), Topics.filters('sinkhole').filter((f) => f !== 'sinkhole/status' && f !== 'sinkhole/wol/+/state'));
+});
+
+test('stats from firmware 0.8 carry the Internet monitor', () => {
+  const up = C.parseStats('{"blocked":1,"allowed":2,"internet":"online","latency":18}', 0);
+  assert.equal(up.internet, 'online');
+  assert.equal(up.latency, 18);
+  const down = C.parseStats('{"blocked":1,"allowed":2,"internet":"offline","latency":null}', 0);
+  assert.equal(down.internet, 'offline');
+  assert.equal(down.latency, null);
+  assert.equal(C.parseStats('{"blocked":1,"allowed":2,"internet":"unknown","latency":null}', 0).internet, null);
+  assert.equal(C.parseStats('{"blocked":1,"allowed":2}', 0).internet, null);
+});
+
+test('parses and keeps new-device alerts', () => {
+  const d = C.parseNewDevice('{"ip":"192.168.1.77","mac":"AA:BB:CC:00:11:22","name":"phone"}', 9);
+  assert.deepEqual(d, { ip: '192.168.1.77', mac: 'aa:bb:cc:00:11:22', name: 'phone', at: 9 });
+  assert.equal(C.parseNewDevice('{"ip":"10.0.0.5","mac":"aa:bb:cc:00:11:22","name":""}', 0).name, null);
+  assert.equal(C.parseNewDevice('{"ip":"10.0.0.5","name":"<b>x</b>"}', 0).name, null);
+  assert.equal(C.parseNewDevice('{"mac":"aa:bb:cc:00:11:22"}', 0), null);
+  assert.equal(C.parseNewDevice('garbage', 0), null);
+  let list = [];
+  for (let i = 1; i <= 7; i++) list = C.addNewDevice(list, { ip: `10.0.0.${i}`, mac: '', name: null, at: i });
+  assert.equal(list.length, C.NEW_DEVICES_KEEP);
+  assert.equal(list[0].ip, '10.0.0.7');
+  list = C.addNewDevice(list, { ip: '10.0.0.5', mac: '', name: null, at: 99 });
+  assert.equal(list.length, C.NEW_DEVICES_KEEP);
+  assert.equal(list[0].at, 99);
+  assert.equal(list.filter((x) => x.ip === '10.0.0.5').length, 1);
 });
 
 test('parses blocking payloads', () => {
@@ -207,7 +237,7 @@ test('parses blocking payloads', () => {
 
 test("parses the board's stats", () => {
   const s = C.parseStats('{"blocked":1834,"allowed":4127,"percent":30.7,"domains":139651,"clients":6}', 5);
-  assert.deepEqual(s, { blocked: 1834, allowed: 4127, total: 5961, percent: 30.7, domains: 139651, clients: 6, at: 5, uptime: null, restart: null });
+  assert.deepEqual(s, { blocked: 1834, allowed: 4127, total: 5961, percent: 30.7, domains: 139651, clients: 6, at: 5, uptime: null, restart: null, internet: null, latency: null });
   assert.equal(C.parseStats('{"blocked":1,"allowed":3}', 0).percent, 25);
   assert.equal(C.parseStats('{"blocked":0,"allowed":0}', 0).percent, 0);
   assert.equal(C.parseStats('{"percent":3}', 0), null);
