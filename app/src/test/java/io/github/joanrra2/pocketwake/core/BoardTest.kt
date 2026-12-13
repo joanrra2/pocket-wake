@@ -121,8 +121,48 @@ class BoardTest {
         assertEquals("home/sinkhole/stats", Topics.statsTopic("home/sinkhole"))
         assertEquals(
             listOf("sinkhole/status", "sinkhole/wol/+/state", "sinkhole/blocking", "sinkhole/stats", "sinkhole/wol/+/result",
-                "sinkhole/pc/+/agent", "sinkhole/pc/+/remote"),
+                "sinkhole/new_device", "sinkhole/pc/+/agent", "sinkhole/pc/+/remote"),
             Topics.filters("sinkhole"),
         )
+        // Everything but the board and PC states is optional.
+        assertEquals(Topics.filters("sinkhole") - listOf("sinkhole/status", "sinkhole/wol/+/state"), Topics.optionalFilters("sinkhole"))
+    }
+
+    @Test fun `stats from firmware 0_8 carry the Internet monitor`() {
+        val up = BoardStats.parse("""{"blocked":1,"allowed":2,"uptime":60,"restart":"power on","internet":"online","latency":18}""", 0)!!
+        assertEquals(BoardStats.Internet.ONLINE, up.internet)
+        assertEquals(18L, up.latency)
+        val down = BoardStats.parse("""{"blocked":1,"allowed":2,"internet":"offline","latency":null}""", 0)!!
+        assertEquals(BoardStats.Internet.OFFLINE, down.internet)
+        assertNull(down.latency)
+        // Before the board's first check, and on older firmware.
+        assertNull(BoardStats.parse("""{"blocked":1,"allowed":2,"internet":"unknown","latency":null}""", 0)!!.internet)
+        assertNull(BoardStats.parse("""{"blocked":1,"allowed":2}""", 0)!!.internet)
+    }
+
+    @Test fun `parses the board's new-device alert`() {
+        val d = NewDevice.parse("""{"ip":"192.168.1.77","mac":"AA:BB:CC:00:11:22","name":"phone"}""", at = 9)!!
+        assertEquals("192.168.1.77", d.ip)
+        assertEquals("aa:bb:cc:00:11:22", d.mac)
+        assertEquals("phone", d.name)
+        assertEquals("phone (192.168.1.77)", d.label)
+        assertEquals(9L, d.at)
+        val noName = NewDevice.parse("""{"ip":"10.0.0.5","mac":"aa:bb:cc:00:11:22","name":""}""", 0)!!
+        assertNull(noName.name)
+        assertEquals("10.0.0.5", noName.label)
+        assertNull(NewDevice.parse("""{"mac":"aa:bb:cc:00:11:22"}""", 0))
+        assertNull(NewDevice.parse("""{"ip":"not an ip"}""", 0))
+        assertNull(NewDevice.parse("garbage", 0))
+    }
+
+    @Test fun `new-device alerts keep the newest few, once per device`() {
+        var list = emptyList<NewDevice>()
+        for (i in 1..7) list = NewDevice.add(list, NewDevice("10.0.0.$i", "", null, i.toLong()))
+        assertEquals(NewDevice.KEEP, list.size)
+        assertEquals("10.0.0.7", list.first().ip)
+        list = NewDevice.add(list, NewDevice("10.0.0.5", "", null, 99))
+        assertEquals(NewDevice.KEEP, list.size)
+        assertEquals(99L, list.first().at)
+        assertEquals(1, list.count { it.ip == "10.0.0.5" })
     }
 }

@@ -11,7 +11,9 @@ package io.github.joanrra2.pocketwake.core
  *                                online after 41 s, no answer after 3 min, cancelled...
  *   <prefix>/blocking            ON / OFF (retained), ad blocking
  *   <prefix>/blocking/set        ON / OFF turns ad blocking on or off
- *   <prefix>/stats               JSON every 60 s: blocked, allowed, percent, domains, clients (+ uptime, restart)
+ *   <prefix>/stats               JSON every 60 s: blocked, allowed, percent, domains, clients (+ uptime, restart;
+ *                                internet, latency from firmware 0.8)
+ *   <prefix>/new_device          JSON when a device never seen before joins (firmware 0.8+, not retained)
  *
  * Host names are case-sensitive and used verbatim as one topic level.
  */
@@ -49,20 +51,22 @@ object Topics {
     fun blockingTopic(prefix: String) = "$prefix/blocking"
     fun blockingSetTopic(prefix: String) = "$prefix/blocking/set"
     fun statsTopic(prefix: String) = "$prefix/stats"
+    fun newDeviceTopic(prefix: String) = "$prefix/new_device"
 
     /**
      * Everything the app reads. Wake and blocking topics are only written, and so are the
      * state and result topics when the user forgets a PC (an empty retained message).
      */
     fun filters(prefix: String) =
-        listOf(statusTopic(prefix), stateFilter(prefix), blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix)) +
+        listOf(statusTopic(prefix), stateFilter(prefix), blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix), newDeviceTopic(prefix)) +
             agentFilters(prefix)
 
     /** The PC agents' topics (see [AgentTopics]): optional, only PCs running the agent use them. */
     fun agentFilters(prefix: String) = listOf(AgentTopics.agentFilter(prefix), AgentTopics.remoteFilter(prefix))
 
     /** Filters the app works without (older boards, no PC agent, or a login not allowed to read them). */
-    fun optionalFilters(prefix: String) = listOf(blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix)) + agentFilters(prefix)
+    fun optionalFilters(prefix: String) =
+        listOf(blockingTopic(prefix), statsTopic(prefix), resultFilter(prefix), newDeviceTopic(prefix)) + agentFilters(prefix)
 
     /** Host name from `<prefix>/wol/<name>/state`, or null when [topic] is something else. */
     fun hostFromStateTopic(prefix: String, topic: String): String? = hostFrom(prefix, topic, "/state")

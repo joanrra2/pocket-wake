@@ -74,6 +74,26 @@ class SettingsRepository(context: Context) {
         prefs.edit { putString(K_LAST_WAKES, o.toString()) }
     }
 
+    /** `{"PC":[[startedAt, secondsOrNull], …]}`, newest first. */
+    fun loadWakeHistory(): Map<String, List<LastWake>> = runCatching {
+        val o = JSONObject(prefs.getString(K_WAKE_HISTORY, "{}") ?: "{}")
+        o.keys().asSequence().associateWith { k ->
+            val a = o.getJSONArray(k)
+            List(a.length()) { i ->
+                val e = a.getJSONArray(i)
+                LastWake(e.getLong(0), if (e.isNull(1)) null else e.getLong(1))
+            }
+        }.filterValues { it.isNotEmpty() }
+    }.getOrDefault(emptyMap())
+
+    fun saveWakeHistory(map: Map<String, List<LastWake>>) {
+        val o = JSONObject()
+        map.forEach { (k, list) ->
+            o.put(k, JSONArray(list.map { w -> JSONArray().put(w.at).put(w.onlineAfterSeconds ?: JSONObject.NULL) }))
+        }
+        prefs.edit { putString(K_WAKE_HISTORY, o.toString()) }
+    }
+
     /**
      * Remote-desktop access per PC name, kept only on this phone. Earlier test builds kept
      * only RustDesk IDs; those are read as RustDesk.
@@ -132,6 +152,7 @@ class SettingsRepository(context: Context) {
         const val K_PREFIX = "topic.prefix"
         const val K_MANUAL = "hosts.manual"
         const val K_LAST_WAKES = "hosts.lastWakes"
+        const val K_WAKE_HISTORY = "hosts.wakeHistory"
         const val K_REMOTE = "hosts.remote"
         const val K_RUSTDESK_OLD = "hosts.rustdesk"
         const val K_CLIENT_ID = "mqtt.clientId"

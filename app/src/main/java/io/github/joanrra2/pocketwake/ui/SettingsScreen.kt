@@ -399,6 +399,14 @@ private fun TestReportCard(r: TestReport, prefix: String) {
                     "With board firmware 0.6 or later, allow this login Subscribe on ${Topics.resultFilter(prefix)} to get the board's own wake results and a Cancel button.",
                 )
             }
+            if (r.deniedNewDevices(prefix)) {
+                ReportLine(
+                    Icons.Filled.Info,
+                    MaterialTheme.colorScheme.primary,
+                    "New-device alerts not allowed (optional)",
+                    "With board firmware 0.8 or later, allow this login Subscribe on ${Topics.newDeviceTopic(prefix)} to see devices that join your network while the app is open.",
+                )
+            }
             if (r.deniedAgents(prefix)) {
                 ReportLine(
                     Icons.Filled.Info,

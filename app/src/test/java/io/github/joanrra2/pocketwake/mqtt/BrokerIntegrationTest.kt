@@ -6,6 +6,8 @@ import io.github.joanrra2.pocketwake.core.BoardResult
 import io.github.joanrra2.pocketwake.core.HostBook
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.Profile
+import io.github.joanrra2.pocketwake.core.BoardStats
+import io.github.joanrra2.pocketwake.core.NewDevice
 import io.github.joanrra2.pocketwake.core.Topics
 import io.github.joanrra2.pocketwake.core.WakeStatus
 import kotlinx.coroutines.flow.first
@@ -211,6 +213,44 @@ class BrokerIntegrationTest {
         } finally {
             retain(Topics.stateTopic(prefix, kept), "")
             retain(Topics.stateTopic(prefix, gone), "")
+            board.disconnect().await()
+        }
+    }
+
+    @Test fun `Internet monitor and new-device alerts reach the app (firmware 0_8)`() = runBlocking {
+        val board = MqttClient.builder().useMqttVersion3().identifier("$prefix-board4")
+            .serverHost(host).serverPort(8883).sslWithDefaultConfig().buildAsync()
+        board.connect().await()
+        suspend fun send(topic: String, payload: String) = board.publishWith().topic(topic)
+            .payload(payload.toByteArray()).qos(MqttQos.AT_LEAST_ONCE).send().await()
+
+        // Every filter the app subscribes to, as the ViewModel does.
+        val stats = AtomicReference<BoardStats?>(null)
+        val device = AtomicReference<NewDevice?>(null)
+        val session = BrokerSession(
+            profile = profile(),
+            clientId = "$prefix-extras",
+            filters = Topics.filters(prefix),
+            onMessage = { m ->
+                val now = System.currentTimeMillis()
+                when (m.topic) {
+                    Topics.statsTopic(prefix) -> stats.set(BoardStats.parse(m.payload, now))
+                    Topics.newDeviceTopic(prefix) -> device.set(NewDevice.parse(m.payload, now))
+                }
+            },
+        )
+        try {
+            session.start()
+            withTimeout(20_000) { session.state.first { it is Connection.Connected } }
+            kotlinx.coroutines.delay(500) // let the subscriptions settle
+            send(Topics.statsTopic(prefix), """{"blocked":1,"allowed":3,"percent":25.0,"domains":10,"clients":2,"uptime":60,"restart":"power on","internet":"online","latency":18}""")
+            send(Topics.newDeviceTopic(prefix), """{"ip":"192.168.1.77","mac":"aa:bb:cc:00:11:22","name":"test-phone"}""")
+            withTimeout(10_000) { while (stats.get() == null || device.get() == null) kotlinx.coroutines.delay(50) }
+            assertEquals(BoardStats.Internet.ONLINE, stats.get()!!.internet)
+            assertEquals(18L, stats.get()!!.latency)
+            assertEquals("test-phone (192.168.1.77)", device.get()!!.label)
+        } finally {
+            session.stop()
             board.disconnect().await()
         }
     }

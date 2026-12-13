@@ -35,10 +35,12 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
   waiting, and also shows wakes started elsewhere (Home Assistant, another phone).
 - **Watch-only devices**: a NAS, printer or camera saved on the board without a MAC
   shows its online dot and **Watch only** instead of a Wake button (board firmware 0.6+).
-- **Forget** a PC you removed on the board: *⋮ → Forget…* deletes what the board last
-  published for it from the broker (removing it on the board leaves that behind), so it
-  stops showing up. Needs the phone login to be allowed to publish to `<prefix>/wol/+/state`
-  and `<prefix>/wol/+/result`; see [the optional rules](docs/SETUP.md#2-create-the-mqtt-broker).
+- **Forget** a PC the board no longer has: *⋮ → Forget…* deletes what the board last
+  published for it from the broker, so it stops showing up. Board firmware 0.6.1 and later
+  does this by itself when you remove a PC, so Forget is only needed for PCs removed on an
+  older board, or while the board was off the broker. Needs the phone login to be allowed
+  to publish to `<prefix>/wol/+/state` and `<prefix>/wol/+/result`; see
+  [the optional rules](docs/SETUP.md#2-create-the-mqtt-broker).
 - **Open in RustDesk** (or another app): *⋮ → Add remote desktop…* on a PC (its RustDesk
   ID, or its LAN address for direct IP access) adds an **Open in RustDesk** button to the
   card, so you can wake the PC and connect from the same place. **Other app** takes any
@@ -57,12 +59,20 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
     <img src="docs/screenshots/remote-dialog.png" width="230" alt="The Remote desktop dialog with Other app: AnyDesk and its link">
   </p>
 - **Last wake** per PC ("Last woken yesterday · online after 41 s"), kept on the phone.
+  On Android, *⋮ → Wake history* lists its last 10 wakes and how long it usually takes,
+  to spot a PC that stopped answering.
 - **Ad blocking** card: an on/off switch for the board's blocking (turning it off asks
   first) and its stats (queries blocked, blocklist size, devices), updated every minute.
   With board firmware 0.6 or later it also shows how long the board has been up and why
-  it last restarted (a crash, the watchdog or a power dip is marked).
+  it last restarted (a crash, the watchdog or a power dip is marked); from firmware 0.8,
+  whether the home Internet is up and its latency.
   It appears only when the phone's broker login may read `<prefix>/blocking`; see
   [the optional rules](docs/SETUP.md#2-create-the-mqtt-broker).
+- **New devices** (board firmware 0.8+): a device your network has never seen before
+  shows up in a card while the app is open, with its address and, when the board hands
+  out the addresses, its name. For alerts while the app is closed, use the board's phone
+  alerts (ntfy or Telegram, Pro). Needs the phone login to be allowed to read
+  `<prefix>/new_device` ([optional rule](docs/SETUP.md#2-create-the-mqtt-broker)).
 - **Wake shortcuts** (Android): long-press the app icon for the last woken PCs, or
   *⋮ → Add to home screen* on a PC for its own icon. A shortcut opens the app and wakes
   the PC as soon as the broker connects.

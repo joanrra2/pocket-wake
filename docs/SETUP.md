@@ -122,6 +122,7 @@ so they may differ slightly.
    | `pocket-phone` | Subscribe | `sinkhole/stats` *(optional, ad-blocking card)* |
    | `pocket-phone` | Publish | `sinkhole/blocking/set` *(optional, ad-blocking switch)* |
    | `pocket-phone` | Subscribe | `sinkhole/wol/+/result` *(optional, wake results and Cancel; board firmware 0.6+)* |
+   | `pocket-phone` | Subscribe | `sinkhole/new_device` *(optional, new devices on your network; board firmware 0.8+)* |
    | `pocket-phone` | Publish | `sinkhole/wol/+/state` *(optional, Forget)* |
    | `pocket-phone` | Publish | `sinkhole/wol/+/result` *(optional, Forget)* |
    | `pocket-phone` | Subscribe | `sinkhole/pc/+/agent` *(optional, [PC agent](#7-optional-the-pc-agent))* |
@@ -131,8 +132,9 @@ so they may differ slightly.
    Leave out the three ad-blocking rules if the phone should only wake PCs: the app then
    hides the ad-blocking card. Without the `result` rule the app waits the default
    3 minutes, shows no Cancel button, and shows Wake on devices the board only watches.
-   Without the two Forget rules, *⋮ → Forget…* can't remove a PC you deleted on the board
-   (the app says so); you can still delete its topics with a desktop MQTT client.
+   Without the two Forget rules, *⋮ → Forget…* can't remove a PC an older board (before
+   firmware 0.6.1) left behind (the app says so); you can still delete its topics with a
+   desktop MQTT client. Without the `new_device` rule the app shows no new-device card.
    **Test connection** lists any topic the rules
    refuse.
 
@@ -354,11 +356,13 @@ agent's log on the PC says why.
 | No board status under `sinkhole/status` | The prefix differs between board and app, the board isn't connected (step 3.4), or the phone login can't subscribe to `sinkhole/status`. |
 | The broker won't let this login read … | A Client Authorization rule refuses that topic to the phone login (step 2.5). |
 | Ad-blocking switch not allowed (optional) | The phone login may only wake PCs. Add the three optional rules in step 2.5 to get the switch and stats. |
+| New-device alerts not allowed (optional) | Add the `sinkhole/new_device` rule in step 2.5 to see devices that join your network while the app is open (board firmware 0.8+). |
 | Wake results not allowed (optional) | Add the `sinkhole/wol/+/result` rule in step 2.5 to get the board's own results and Cancel (board firmware 0.6+). |
 | The board didn't confirm (ad blocking) | The phone login can't publish `sinkhole/blocking/set` (step 2.5), or the board went offline. |
 | Board offline | The broker holds the board's "last will": it lost Wi-Fi or power. Wake requests wait until it reconnects. |
 | No PCs reported | Add an IP to the PC on the board, or add it by name in the app. |
-| A PC you removed on the board is still listed | Removing it on the board leaves its last state on the broker. *⋮ → Forget…* deletes it. |
+| A PC you removed on the board is still listed | Board firmware older than 0.6.1, or a board that was off the broker when you removed it, leaves its last state on the broker. *⋮ → Forget…* deletes it. |
+| The app can't connect at certain times of day | A board schedule for *every device* also cuts the phone's Internet on your home Wi-Fi during those hours, broker included. Use mobile data then, or exclude the phone's address from the schedule. |
 | PC agent not allowed (optional) | Add the three optional *PC agent* rules in step 2.5 for the phone login. Only needed if a PC runs the [agent](../agent/README.md). |
 | The agent didn't start RustDesk / *… service not found* | The agent can't find or start the service: check `remote.service` in its config and its log (Event Viewer → Application, source *PocketWakeAgent*, or `journalctl -u pocketwake-agent`). |
 | RustDesk opens but shows the PC as offline | RustDesk wasn't online yet. Raise `remote.readySeconds` in the agent's config (default 15; keep it under 30, the app waits 40 s). |

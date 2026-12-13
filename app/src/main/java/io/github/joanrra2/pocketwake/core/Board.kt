@@ -5,7 +5,8 @@ const val BLOCKING_CONFIRM_MS = 10_000L
 
 /**
  * `<prefix>/stats` from the board's MQTT bridge, published every 60 s.
- * Counters run since the board last restarted. Firmware 0.6 adds [uptime] and [restart].
+ * Counters run since the board last restarted. Firmware 0.6 adds [uptime] and [restart],
+ * firmware 0.8 [internet] and [latency].
  */
 data class BoardStats(
     val blocked: Long,
@@ -22,7 +23,13 @@ data class BoardStats(
     val uptime: Long? = null,
     /** Why the board last restarted ("power on", "crash", "watchdog"…); null on older firmware. */
     val restart: String? = null,
+    /** The board's Internet monitor (firmware 0.8+); null on older firmware or before its first check. */
+    val internet: Internet? = null,
+    /** Round trip of the monitor's last check in ms, when [internet] is [Internet.ONLINE]. */
+    val latency: Long? = null,
 ) {
+    enum class Internet { ONLINE, OFFLINE }
+
     val total: Long get() = blocked + allowed
 
     /** Uptime now, counting the time since the message arrived. */
@@ -46,8 +53,9 @@ data class BoardStats(
             Regex("\"" + Regex.escape(key) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)").find(json)?.groupValues?.get(1)
 
         /**
-         * Parses `{"blocked":1,"allowed":2,"percent":33.3,"domains":4,"clients":5,"uptime":60,"restart":"power on"}`;
-         * null if blocked/allowed are missing. The rest is optional.
+         * Parses `{"blocked":1,"allowed":2,"percent":33.3,"domains":4,"clients":5,"uptime":60,"restart":"power on",
+         * "internet":"online","latency":18}`; null if blocked/allowed are missing. The rest is optional
+         * ("internet" is "unknown" and "latency" a bare null until the board's first check).
          */
         fun parse(json: String, at: Long): BoardStats? {
             val blocked = num(json, "blocked")?.toDoubleOrNull()?.toLong() ?: return null
@@ -62,6 +70,12 @@ data class BoardStats(
                 at = at,
                 uptime = num(json, "uptime")?.toDoubleOrNull()?.toLong()?.takeIf { it >= 0 },
                 restart = str(json, "restart"),
+                internet = when (str(json, "internet")?.lowercase()) {
+                    "online" -> Internet.ONLINE
+                    "offline" -> Internet.OFFLINE
+                    else -> null
+                },
+                latency = num(json, "latency")?.toDoubleOrNull()?.toLong()?.takeIf { it >= 0 },
             )
         }
     }
@@ -109,5 +123,39 @@ data class Blocking(
             "OFF", "0", "FALSE" -> false
             else -> null
         }
+    }
+}
+
+/**
+ * `<prefix>/new_device` (firmware 0.8+, not retained): a device the board had never seen
+ * joined the network. `{"ip":"192.168.1.77","mac":"aa:bb:cc:00:11:22","name":"phone"}`;
+ * [name] is the DHCP host name when the board hands out the addresses, else empty.
+ */
+data class NewDevice(val ip: String, val mac: String, val name: String?, val at: Long) {
+    /** "phone (192.168.1.77)" or just the address. */
+    val label: String get() = name?.let { "$it ($ip)" } ?: ip
+
+    companion object {
+        /** At most this many are kept, newest first. */
+        const val KEEP = 5
+
+        private fun str(json: String, key: String): String? =
+            Regex("\"" + Regex.escape(key) + "\"\\s*:\\s*\"([^\"\\\\]*)\"").find(json)?.groupValues?.get(1)?.trim()
+
+        /** Null unless it has an IPv4 address; the board only sends plain characters. */
+        fun parse(json: String, at: Long): NewDevice? {
+            val ip = str(json, "ip")?.takeIf { IPV4.matches(it) } ?: return null
+            val mac = str(json, "mac")?.takeIf { MAC.matches(it) }?.lowercase() ?: ""
+            val name = str(json, "name")?.take(32)?.takeIf { it.isNotEmpty() && NAME.matches(it) }
+            return NewDevice(ip, mac, name, at)
+        }
+
+        /** Adds [d] in front, replacing an earlier alert for the same device, and keeps [KEEP]. */
+        fun add(list: List<NewDevice>, d: NewDevice): List<NewDevice> =
+            (listOf(d) + list.filterNot { it.ip == d.ip && it.mac == d.mac }).take(KEEP)
+
+        private val IPV4 = Regex("""(\d{1,3})(\.\d{1,3}){3}""")
+        private val MAC = Regex("""[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}""")
+        private val NAME = Regex("""[A-Za-z0-9._-]+""")
     }
 }

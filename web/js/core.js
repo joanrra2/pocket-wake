@@ -42,15 +42,17 @@ export const Topics = {
   blocking: (p) => `${p}/blocking`,
   blockingSet: (p) => `${p}/blocking/set`,
   stats: (p) => `${p}/stats`,
+  /** JSON when a device never seen before joins (firmware 0.8+, not retained). */
+  newDevice: (p) => `${p}/new_device`,
 
   /** Everything the app reads. Wake and blocking topics are only written. */
-  filters: (p) => [`${p}/status`, `${p}/wol/+/state`, `${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`, ...Topics.agentFilters(p)],
+  filters: (p) => [`${p}/status`, `${p}/wol/+/state`, `${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`, `${p}/new_device`, ...Topics.agentFilters(p)],
 
   /** What PC agents publish (see Agent below). */
   agentFilters: (p) => [`${p}/pc/+/agent`, `${p}/pc/+/remote`],
 
   /** Filters the app works without (older boards, or a login not allowed to read them). */
-  optionalFilters: (p) => [`${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`, ...Topics.agentFilters(p)],
+  optionalFilters: (p) => [`${p}/blocking`, `${p}/stats`, `${p}/wol/+/result`, `${p}/new_device`, ...Topics.agentFilters(p)],
 
   /** Host name from `<prefix>/wol/<name>/state`, or null. */
   hostFromState: (prefix, topic) => hostFrom(prefix, topic, '/state'),
@@ -106,8 +108,8 @@ export function parseBlocking(payload) {
 }
 
 /**
- * `{"blocked":1,"allowed":2,"percent":33.3,"domains":4,"clients":5,"uptime":60,"restart":"power on"}` (every 60 s, counters
- * since the board restarted) -> stats object, or null when blocked/allowed are missing.
+ * `{"blocked":1,"allowed":2,"percent":33.3,"domains":4,"clients":5,"uptime":60,"restart":"power on","internet":"online","latency":18}`
+ * (every 60 s, counters since the board restarted) -> stats object, or null when blocked/allowed are missing.
  */
 export function parseStats(payload, at) {
   let o;
@@ -126,8 +128,31 @@ export function parseStats(payload, at) {
     // Firmware 0.6+: seconds since boot (when received) and why the board last restarted.
     uptime: n(o.uptime) !== null && o.uptime >= 0 ? Math.floor(o.uptime) : null,
     restart: typeof o.restart === 'string' && o.restart.trim() ? o.restart.trim().slice(0, 60) : null,
+    // Firmware 0.8+: the Internet monitor. "unknown" (and latency null) until its first check.
+    internet: o.internet === 'online' || o.internet === 'offline' ? o.internet : null,
+    latency: o.internet === 'online' && n(o.latency) !== null && o.latency >= 0 ? Math.round(o.latency) : null,
   };
 }
+
+/** New-device alerts kept, newest first. */
+export const NEW_DEVICES_KEEP = 5;
+
+/**
+ * `<prefix>/new_device`: `{"ip":"192.168.1.77","mac":"aa:bb:cc:00:11:22","name":"phone"}` -> { ip, mac, name, at },
+ * or null without an IPv4 address. name is the DHCP host name, or null.
+ */
+export function parseNewDevice(payload, at) {
+  let o;
+  try { o = JSON.parse(payload); } catch { return null; }
+  if (!o || typeof o.ip !== 'string' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(o.ip)) return null;
+  const mac = typeof o.mac === 'string' && /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(o.mac) ? o.mac.toLowerCase() : '';
+  const name = typeof o.name === 'string' && /^[A-Za-z0-9._-]{1,32}$/.test(o.name) ? o.name : null;
+  return { ip: o.ip, mac, name, at };
+}
+
+/** Adds d in front, replacing an earlier alert for the same device. */
+export const addNewDevice = (list, d) =>
+  [d, ...list.filter((x) => !(x.ip === d.ip && x.mac === d.mac))].slice(0, NEW_DEVICES_KEEP);
 
 /** Uptime now, counting the time since the stats arrived; null on older firmware. */
 export const statsUptime = (st, now) => (st.uptime === null ? null : st.uptime + Math.max(0, Math.floor((now - st.at) / 1000)));

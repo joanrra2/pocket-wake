@@ -135,6 +135,7 @@ private fun PocketWakeApp(
                 onSetRemote = vm::setRemote,
                 onAgentCommand = vm::sendToAgent,
                 onPrepareRemote = vm::prepareRemote,
+                onClearNewDevices = vm::clearNewDevices,
                 onOpenSettings = { settingsOpen = true },
             )
         }
