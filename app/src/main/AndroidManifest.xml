@@ -6,6 +6,10 @@
     <!-- Optional: read the board's setup QR code. Asked only when you tap Scan; frames stay on the phone. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- App updates (the APK from GitHub releases; not in the Play build): hands a
+         downloaded, checksum-verified release APK to the system installer, which asks the
+         user to confirm. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Open in RustDesk: lets the app see whether RustDesk is installed, to open it when
          rustdesk:// links aren't handled (Android 11+ hides other apps by default). -->
@@ -19,6 +23,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="${appLabel}"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="${cleartext}"
         android:theme="@style/Theme.PocketWake">
         <activity
             android:name=".MainActivity"
@@ -51,5 +56,15 @@
                 <data android:scheme="pocketwake" android:host="wake" />
             </intent-filter>
         </activity>
+        <!-- Shares a downloaded update with the system installer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
     </application>
 </manifest>

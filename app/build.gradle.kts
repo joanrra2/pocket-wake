@@ -14,6 +14,12 @@ val ciTag: String? = providers.environmentVariable("GITHUB_REF_TYPE").orNull
 // secrets, or by you locally). Nothing secret is stored in the repository.
 val releaseKeystore: String? = providers.environmentVariable("POCKETWAKE_KEYSTORE_FILE").orNull
 
+// App updates: the APK on a GitHub release (a tag build) checks that repository's latest
+// release. Local builds don't, unless pointed at a test feed on this computer
+// (10.0.2.2 from the emulator): -PupdateFeed=http://10.0.2.2:8081/latest
+val updateFeed: String = providers.gradleProperty("updateFeed").orNull
+    ?: if (ciTag != null) "https://api.github.com/repos/joanrra2/pocket-wake/releases/latest" else ""
+
 android {
     namespace = "io.github.joanrra2.pocketwake"
     compileSdk {
@@ -26,6 +32,8 @@ android {
         targetSdk = 36
         versionCode = ciRunNumber ?: 1
         versionName = ciTag ?: "0.2.0"
+        buildConfigField("String", "UPDATE_FEED", "\"\"")
+        manifestPlaceholders["cleartext"] = "false"
     }
 
     signingConfigs {
@@ -51,6 +59,17 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
             manifestPlaceholders["appLabel"] = "Pocket Wake"
+            buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
+            // Only a test feed is plain HTTP; GitHub is HTTPS.
+            manifestPlaceholders["cleartext"] = updateFeed.startsWith("http://").toString()
+        }
+        // The Google Play bundle: the release build without the updater. Play installs
+        // updates itself, and its policy doesn't allow apps to install other APKs.
+        create("play") {
+            initWith(getByName("release"))
+            buildConfigField("String", "UPDATE_FEED", "\"\"")
+            manifestPlaceholders["cleartext"] = "false"
+            matchingFallbacks += "release"
         }
     }
 
@@ -61,6 +80,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {
@@ -104,6 +124,8 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
+    // org.json is part of Android; plain JVM tests need the library itself.
+    testImplementation(libs.org.json)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
