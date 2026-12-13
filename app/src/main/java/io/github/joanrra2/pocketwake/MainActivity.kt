@@ -33,6 +33,8 @@ import io.github.joanrra2.pocketwake.ui.HomeScreen
 import io.github.joanrra2.pocketwake.ui.SettingsScreen
 import io.github.joanrra2.pocketwake.ui.WakeViewModel
 import io.github.joanrra2.pocketwake.ui.theme.PocketWakeTheme
+import io.github.joanrra2.pocketwake.update.AppUpdates
+import io.github.joanrra2.pocketwake.update.UpdateDialog
 
 class MainActivity : ComponentActivity() {
     // A setup link that arrived by intent (from the Pocket AdBlock app or a tapped link),
@@ -44,6 +46,9 @@ class MainActivity : ComponentActivity() {
 
     private val vm: WakeViewModel by viewModels()
 
+    // Null in the Play build and in local builds: they never update themselves.
+    private val updates by lazy { AppUpdates.create(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -51,7 +56,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             PocketWakeTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    PocketWakeApp(vm = vm, incomingLink = incomingLink, onLinkUsed = { incomingLink = null })
+                    PocketWakeApp(vm = vm, incomingLink = incomingLink, onLinkUsed = { incomingLink = null }, updates = updates)
+                    updates?.let { u ->
+                        LaunchedEffect(u) { u.check() }
+                        UpdateDialog(u)
+                    }
                     askWake?.let { name ->
                         AlertDialog(
                             onDismissRequest = { askWake = null },
@@ -95,6 +104,7 @@ private fun PocketWakeApp(
     vm: WakeViewModel,
     incomingLink: SetupLink?,
     onLinkUsed: () -> Unit,
+    updates: AppUpdates?,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     var settingsOpen by rememberSaveable { mutableStateOf(!ui.profile.isConfigured) }
@@ -118,6 +128,7 @@ private fun PocketWakeApp(
                 onSave = { vm.saveProfile(it); settingsOpen = false },
                 onTest = vm::testConnection,
                 onBack = if (configured) ({ settingsOpen = false; vm.clearTestReport() }) else null,
+                updates = updates,
             )
         } else {
             HomeScreen(

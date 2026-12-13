@@ -83,6 +83,10 @@ home network, checks that the PC answers, and the app shows **Online after 23 s*
 ## Privacy and permissions
 
 - `INTERNET`, plus `CAMERA` only when you tap **Scan** to read the board's setup QR code.
+  The APK from the GitHub releases also has `REQUEST_INSTALL_PACKAGES`, to hand a
+  downloaded update to Android's installer, and once a day (switch in Settings → About)
+  asks `api.github.com` for the latest release, without any identifier. The Google Play
+  build has neither.
   The app also declares that it looks for the RustDesk app (`com.carriez.flutter_hbb`), only
   to open it for **Open in RustDesk**.
   Frames are decoded on the phone with [ZXing](https://github.com/zxing/zxing) (Apache 2.0):
@@ -181,6 +185,16 @@ the unit tests with `node --test` inside `web/`.
 
 Allow "Install unknown apps" for your browser or file manager when Android asks.
 Debug and release builds install side by side (the debug one is "Pocket Wake (debug)").
+
+After that, the release APK checks the latest release once a day and offers new versions
+("Pocket Wake 0.4.0 is available"). **Update** downloads the APK, checks it against the
+release's `.sha256` file and opens Android's installer, which asks you to confirm. The
+first time, Android asks you to allow Pocket Wake to install apps, and Google Play Protect
+may offer to scan it, as with the first install. Android only installs it over your app if
+it is signed with the same key. **Later** stops the offer for that version; Settings →
+About still has **Update to …** and the **Check for app updates** switch. Debug builds and
+the Google Play version never check (Play updates the app itself). The web app updates
+itself on every visit.
 
 ## Build
 

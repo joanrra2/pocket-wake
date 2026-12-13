@@ -51,6 +51,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.joanrra2.pocketwake.BuildConfigInfo
+import io.github.joanrra2.pocketwake.update.AppUpdates
+import io.github.joanrra2.pocketwake.update.UpdateSettings
 import io.github.joanrra2.pocketwake.core.AgentTopics
 import io.github.joanrra2.pocketwake.core.Presence
 import io.github.joanrra2.pocketwake.core.Profile
@@ -72,6 +74,8 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
     incomingLink: SetupLink? = null,
     onLinkUsed: () -> Unit = {},
+    /** App updates from GitHub; null in the Play build and local builds. */
+    updates: AppUpdates? = null,
 ) {
     val saved = ui.profile
     var host by rememberSaveable { mutableStateOf(saved.host) }
@@ -305,11 +309,13 @@ fun SettingsScreen(
             SectionTitle("About")
             Text(
                 "Pocket Wake ${BuildConfigInfo.versionName(androidx.compose.ui.platform.LocalContext.current)} · for the Pocket AdBlock board's Wake-on-LAN MQTT bridge.\n" +
-                    "Connects only while the app is open. No analytics, no ads; nothing leaves the phone except the MQTT connection to your broker.\n" +
+                    "Connects only while the app is open. No analytics, no ads; nothing leaves the phone except the MQTT connection to your broker" +
+                    (if (updates != null) " and, once a day if you leave it on, the update check below (GitHub)" else "") + ".\n" +
                     "Setup guide and bug reports: github.com/joanrra2/pocket-wake",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            updates?.let { UpdateSettings(it) }
         }
     }
 }

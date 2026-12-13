@@ -187,16 +187,17 @@ jobs:
           echo "POCKETWAKE_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       # The APK goes on the GitHub release; the app bundle (.aab) is what Google Play
-      # takes. Both are signed with the same key, so either one updates the other.
+      # takes. Both are signed with the same key, so either one updates the other. The
+      # bundle is the "play" build type: no GitHub update check, no install permission.
       - name: Release APK and app bundle
-        run: ./gradlew assembleRelease bundleRelease
+        run: ./gradlew assembleRelease bundlePlay
 
       - name: Name the APK and app bundle
         run: |
           apk=app/build/outputs/apk/release/app-release.apk
-          aab=app/build/outputs/bundle/release/app-release.aab
+          aab=app/build/outputs/bundle/play/app-play.aab
           [ -f "$apk" ] || { echo "::error::No signed APK was produced"; ls -la app/build/outputs/apk/release; exit 1; }
-          [ -f "$aab" ] || { echo "::error::No app bundle was produced"; ls -la app/build/outputs/bundle/release; exit 1; }
+          [ -f "$aab" ] || { echo "::error::No app bundle was produced"; ls -la app/build/outputs/bundle/play; exit 1; }
           cp "$apk" "pocket-wake-${GITHUB_REF_NAME}.apk"
           cp "$aab" "pocket-wake-${GITHUB_REF_NAME}.aab"
           sha256sum "pocket-wake-${GITHUB_REF_NAME}.apk" | tee "pocket-wake-${GITHUB_REF_NAME}.apk.sha256"

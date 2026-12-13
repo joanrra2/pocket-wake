@@ -97,7 +97,9 @@ the testers to actually use the app now and then.
 ## Each release
 
 1. Tag the release on `main` as usual (`git tag v0.2.1 && git push origin v0.2.1`).
-2. The **Build** workflow signs the APK for the GitHub release, and also an app bundle.
+2. The **Build** workflow signs the APK for the GitHub release, and also an app bundle
+   from the `play` build type: the same app without the GitHub update check and without
+   `REQUEST_INSTALL_PACKAGES`, which Play's policy doesn't allow here.
    Download the `pocket-wake-v0.2.1-play` artifact from the run: it contains
    `pocket-wake-v0.2.1.aab`.
 3. Play Console → the track (closed, open or production) → *Create new release* →
